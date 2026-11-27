@@ -59,6 +59,9 @@ class MainActivity : ComponentActivity() {
             if (rm.isRoleAvailable(RoleManager.ROLE_SMS) && !rm.isRoleHeld(RoleManager.ROLE_SMS)) {
                 roleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_SMS)); return
             }
+            // already held (or the dialog is unavailable): open the system default-apps screen
+            try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) } catch (_: Exception) { }
+            Store.bump()
         } else {
             @Suppress("DEPRECATION")
             roleLauncher.launch(Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, packageName))
@@ -146,12 +149,14 @@ fun AppTheme(content: @Composable () -> Unit) {
 @Composable
 fun AppRoot(act: MainActivity, screenState: androidx.compose.runtime.MutableState<Screen>, pending: androidx.compose.runtime.MutableState<Long?>) {
     val ctx = LocalContext.current
-    var threads by remember { mutableStateOf(listOf<ThreadInfo>()) }
-    var loaded by remember { mutableStateOf(false) }
+    // show the last known list immediately, then refresh in the background
+    var threads by remember { mutableStateOf(SmsRepo.cachedThreads(ctx)) }
+    var loaded by remember { mutableStateOf(threads.isNotEmpty()) }
     var isDefault by remember { mutableStateOf(SmsRepo.isDefault(ctx)) }
     val ver = Store.version
     val ov = Store.overrides
     LaunchedEffect(ver, ov) {
+        isDefault = SmsRepo.isDefault(ctx)
         threads = withContext(Dispatchers.IO) { SmsRepo.loadThreads(ctx) }
         isDefault = SmsRepo.isDefault(ctx)
         loaded = true

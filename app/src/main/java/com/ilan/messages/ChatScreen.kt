@@ -154,7 +154,7 @@ fun ConversationPage(threadId: Long, address: String?, isDefault: Boolean) {
     LaunchedEffect(threadId, ver) {
         msgs = withContext(Dispatchers.IO) { SmsRepo.loadMessages(ctx, threadId) }
         if (addr == null) addr = withContext(Dispatchers.IO) {
-            SmsRepo.loadThreads(ctx).find { it.id == threadId }?.address
+            (SmsRepo.cached ?: SmsRepo.loadThreads(ctx)).find { it.id == threadId }?.address
         }
     }
     LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.scrollToItem(0) }

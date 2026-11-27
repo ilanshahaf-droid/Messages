@@ -38,28 +38,53 @@ data class Msg(val id: Long, val body: String, val date: Long, val type: Int) {
 data class Contact(val name: String, val number: String)
 
 object SmsRepo {
-    private val nameCache = HashMap<String, String?>()
+    // all contacts, loaded in ONE query (much faster than a lookup per conversation)
+    @Volatile private var contacts: Map<String, String> = emptyMap()
+    @Volatile private var contactsAt = 0L
+
+    private fun key(a: String): String {
+        if (Classifier.isAlphaSender(a)) return a.trim().lowercase()
+        val d = a.filter { it.isDigit() }
+        return if (d.length > 9) d.takeLast(9) else d
+    }
+
+    private fun ensureContacts(ctx: Context, force: Boolean = false) {
+        if (!force && contacts.isNotEmpty() && System.currentTimeMillis() - contactsAt < 10 * 60_000) return
+        if (!has(ctx, Manifest.permission.READ_CONTACTS)) return
+        val m = HashMap<String, String>()
+        try {
+            ctx.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME),
+                null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val n = c.getString(0) ?: continue
+                    val name = c.getString(1) ?: continue
+                    val k = key(n); if (k.length >= 3 && !m.containsKey(k)) m[k] = name
+                }
+            }
+        } catch (_: Exception) { }
+        contacts = m; contactsAt = System.currentTimeMillis()
+    }
 
     fun has(ctx: Context, perm: String) =
         ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED
 
-    fun isDefault(ctx: Context) = Telephony.Sms.getDefaultSmsPackage(ctx) == ctx.packageName
+    /** Uses the system role (reliable on Samsung) rather than getDefaultSmsPackage. */
+    fun isDefault(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 29) try {
+            val rm = ctx.getSystemService(android.app.role.RoleManager::class.java)
+            if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_SMS)) return rm.isRoleHeld(android.app.role.RoleManager.ROLE_SMS)
+        } catch (_: Exception) { }
+        return Telephony.Sms.getDefaultSmsPackage(ctx) == ctx.packageName
+    }
 
     fun contactName(ctx: Context, address: String): String? {
         if (address.isBlank() || Classifier.isAlphaSender(address)) return null
-        synchronized(nameCache) { if (nameCache.containsKey(address)) return nameCache[address] }
-        var n: String? = null
-        if (has(ctx, Manifest.permission.READ_CONTACTS)) try {
-            val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(address))
-            ctx.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) n = it.getString(0)
-            }
-        } catch (_: Exception) { }
-        synchronized(nameCache) { nameCache[address] = n }
-        return n
+        ensureContacts(ctx)
+        return contacts[key(address)]
     }
 
-    fun clearNameCache() = synchronized(nameCache) { nameCache.clear() }
+    fun clearNameCache() { contactsAt = 0L }
 
     fun searchContacts(ctx: Context, q: String): List<Contact> {
         if (q.isBlank() || !has(ctx, Manifest.permission.READ_CONTACTS)) return emptyList()
@@ -83,8 +108,43 @@ object SmsRepo {
         var unread = 0; var inBody: String? = null; var inDate = 0L; var out = false
     }
 
+    /** last loaded list, kept in memory and on disk so the app opens instantly */
+    @Volatile var cached: List<ThreadInfo>? = null
+
+    fun cachedThreads(ctx: Context): List<ThreadInfo> {
+        cached?.let { return it }
+        val f = java.io.File(ctx.filesDir, "threads.json")
+        if (!f.exists()) return emptyList()
+        return try {
+            val a = org.json.JSONArray(f.readText())
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                val addr = o.getString("a"); val name = o.optString("n").ifEmpty { null }
+                val inBody = if (o.has("ib")) o.getString("ib") else null; val out = o.optBoolean("o")
+                ThreadInfo(o.getLong("id"), addr, name, o.optString("s"), o.getLong("d"), o.optInt("t"), o.optInt("u"),
+                    inBody, o.optLong("id2"), out, Classifier.classify(addr, inBody, name != null, out))
+            }.also { cached = it }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun saveCache(ctx: Context, l: List<ThreadInfo>) {
+        cached = l
+        try {
+            val a = org.json.JSONArray()
+            l.forEach { t ->
+                val o = org.json.JSONObject().put("id", t.id).put("a", t.address).put("s", t.snippet.take(200)).put("d", t.date)
+                    .put("t", t.lastType).put("u", t.unread).put("id2", t.lastIncomingDate).put("o", t.hasOutgoing)
+                if (t.name != null) o.put("n", t.name)
+                if (t.lastIncomingBody != null) o.put("ib", t.lastIncomingBody.take(600))
+                a.put(o)
+            }
+            java.io.File(ctx.filesDir, "threads.json").writeText(a.toString())
+        } catch (_: Exception) { }
+    }
+
     fun loadThreads(ctx: Context): List<ThreadInfo> {
         if (!has(ctx, Manifest.permission.READ_SMS)) return emptyList()
+        ensureContacts(ctx)
         val map = LinkedHashMap<Long, B>()
         try {
             ctx.contentResolver.query(
@@ -107,11 +167,13 @@ object SmsRepo {
                 }
             }
         } catch (_: Exception) { }
-        return map.values.map { b ->
+        val result = map.values.map { b ->
             val name = contactName(ctx, b.address)
             ThreadInfo(b.id, b.address, name, b.snippet, b.date, b.type, b.unread, b.inBody, b.inDate, b.out,
                 Classifier.classify(b.address, b.inBody, name != null, b.out))
         }
+        saveCache(ctx, result)
+        return result
     }
 
     fun loadMessages(ctx: Context, threadId: Long, limit: Int = 800): List<Msg> {
