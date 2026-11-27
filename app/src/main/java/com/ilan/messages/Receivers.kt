@@ -43,10 +43,22 @@ object Notif {
         nm.createNotificationChannel(NotificationChannel(CH_QUIET, "פרסום וספאם (שקט)", NotificationManager.IMPORTANCE_LOW))
     }
 
+    private fun circle(b: android.graphics.Bitmap): android.graphics.Bitmap {
+        val n = minOf(b.width, b.height)
+        val out = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        c.drawCircle(n / 2f, n / 2f, n / 2f, p)
+        p.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
+        c.drawBitmap(b, ((n - b.width) / 2).toFloat(), ((n - b.height) / 2).toFloat(), p)
+        return out
+    }
+
     private fun nid(threadId: Long) = (threadId % 1_000_000).toInt() + 1000
 
     @SuppressLint("MissingPermission")
     fun show(ctx: Context, threadId: Long, address: String, title: String, body: String, cat: Category, code: String?, copied: Boolean = false) {
+        val avatar = SmsRepo.photoFor(ctx, address)?.let { SmsRepo.avatarBitmap(ctx, it) }
         ensure(ctx)
         val s = Store.settings
         if (cat == Category.SPAM && !s.notifySpam) return
@@ -65,6 +77,7 @@ object Notif {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setLargeIcon(avatar?.let { circle(it) })
             .setColor(s.accent.toInt())
             .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
         if (code != null) {

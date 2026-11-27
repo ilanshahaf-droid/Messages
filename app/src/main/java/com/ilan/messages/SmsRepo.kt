@@ -26,7 +26,8 @@ data class ThreadInfo(
     val hasOutgoing: Boolean,
     val category: Category,
     val recipients: List<String> = listOf(address),
-    val names: List<String> = emptyList()      // display names of a group's members
+    val names: List<String> = emptyList(),     // display names of a group's members
+    val photo: String? = null                  // contact photo uri
 ) {
     val isGroup get() = recipients.size > 1
     val title: String get() = if (isGroup) names.joinToString(", ") else name ?: address
@@ -46,6 +47,7 @@ data class Contact(val name: String, val number: String)
 object SmsRepo {
     // all contacts, loaded in ONE query (much faster than a lookup per conversation)
     @Volatile private var contacts: Map<String, String> = emptyMap()
+    @Volatile private var photos: Map<String, String> = emptyMap()
     @Volatile private var contactsAt = 0L
 
     private fun key(a: String): String {
@@ -58,18 +60,22 @@ object SmsRepo {
         if (!force && contacts.isNotEmpty() && System.currentTimeMillis() - contactsAt < 10 * 60_000) return
         if (!has(ctx, Manifest.permission.READ_CONTACTS)) return
         val m = HashMap<String, String>()
+        val ph = HashMap<String, String>()
         try {
             ctx.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME),
+                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.PHOTO_URI, ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI),
                 null, null, null)?.use { c ->
                 while (c.moveToNext()) {
                     val n = c.getString(0) ?: continue
                     val name = c.getString(1) ?: continue
                     val k = key(n); if (k.length >= 3 && !m.containsKey(k)) m[k] = name
+                    val photo = c.getString(2) ?: c.getString(3)
+                    if (k.length >= 3 && photo != null && !ph.containsKey(k)) ph[k] = photo
                 }
             }
         } catch (_: Exception) { }
-        contacts = m; contactsAt = System.currentTimeMillis()
+        contacts = m; photos = ph; contactsAt = System.currentTimeMillis()
     }
 
     fun has(ctx: Context, perm: String) =
@@ -91,6 +97,29 @@ object SmsRepo {
     }
 
     fun clearNameCache() { contactsAt = 0L }
+
+    fun photoFor(ctx: Context, address: String): String? {
+        if (Classifier.isAlphaSender(address)) return null
+        ensureContacts(ctx); return photos[key(address)]
+    }
+
+    private val avatarCache = android.util.LruCache<String, android.graphics.Bitmap>(120)
+
+    fun cachedAvatar(uri: String): android.graphics.Bitmap? = avatarCache.get(uri)
+
+    /** Loads a contact photo, scaled down to about [px] pixels. */
+    fun avatarBitmap(ctx: Context, uri: String, px: Int = 192): android.graphics.Bitmap? {
+        avatarCache.get(uri)?.let { return it }
+        return try {
+            val u = Uri.parse(uri)
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(u)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+            var sample = 1; while (minOf(o.outWidth, o.outHeight) / (sample * 2) >= px) sample *= 2
+            ctx.contentResolver.openInputStream(u)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+            }?.also { avatarCache.put(uri, it) }
+        } catch (_: Exception) { null }
+    }
 
     private fun contactNameCached(address: String): String? =
         if (Classifier.isAlphaSender(address)) null else contacts[key(address)]
@@ -133,7 +162,7 @@ object SmsRepo {
                 val rec = o.optString("r").split(";").filter { it.isNotBlank() }.ifEmpty { listOf(addr) }
                 ThreadInfo(o.getLong("id"), addr, name, o.optString("s"), o.getLong("d"), o.optInt("t"), o.optInt("u"),
                     inBody, o.optLong("id2"), out, Classifier.classify(addr, inBody, name != null, out),
-                    rec, rec.map { contactNameCached(it) ?: it })
+                    rec, rec.map { contactNameCached(it) ?: it }, o.optString("p").ifEmpty { null })
             }.also { cached = it }
         } catch (_: Exception) { emptyList() }
     }
@@ -147,6 +176,7 @@ object SmsRepo {
                     .put("t", t.lastType).put("u", t.unread).put("id2", t.lastIncomingDate).put("o", t.hasOutgoing)
                 if (t.name != null) o.put("n", t.name)
                 if (t.isGroup) o.put("r", t.recipients.joinToString(";"))
+                if (t.photo != null) o.put("p", t.photo)
                 if (t.lastIncomingBody != null) o.put("ib", t.lastIncomingBody.take(600))
                 a.put(o)
             }
@@ -217,7 +247,7 @@ object SmsRepo {
             val name = contactName(ctx, b.address)
             ThreadInfo(b.id, b.address, name, b.snippet, b.date, b.type, b.unread, b.inBody, b.inDate, b.out,
                 if (rec.size > 1) Category.PERSONAL else Classifier.classify(b.address, b.inBody, name != null, b.out),
-                rec, rec.map { contactName(ctx, it) ?: it })
+                rec, rec.map { contactName(ctx, it) ?: it }, if (rec.size > 1) null else photoFor(ctx, b.address))
         }
         saveCache(ctx, result)
         return result

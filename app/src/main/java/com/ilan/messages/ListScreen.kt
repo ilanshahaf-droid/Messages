@@ -60,6 +60,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -248,6 +250,18 @@ fun Avatar(t: ThreadInfo, size: Int) {
         Category.PROMO -> Color(0xFF9AA0AC)
         Category.SPAM -> Color(0xFFB0473F)
         else -> avatarColor(t.address)
+    }
+    val ctx = LocalContext.current
+    var photo by remember(t.photo) { mutableStateOf(t.photo?.let { SmsRepo.cachedAvatar(it) }) }
+    if (t.photo != null && photo == null) LaunchedEffect(t.photo) {
+        photo = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SmsRepo.avatarBitmap(ctx, t.photo) }
+    }
+    val bmp = photo
+    if (bmp != null) {
+        // contact photo in the circle, like WhatsApp
+        androidx.compose.foundation.Image(bmp.asImageBitmap(), t.title, Modifier.size(size.dp).clip(CircleShape),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        return
     }
     Box(Modifier.size(size.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
         val label = when {
