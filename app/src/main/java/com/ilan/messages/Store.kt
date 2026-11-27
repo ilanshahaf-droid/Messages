@@ -49,6 +49,7 @@ object Store {
     var settings by mutableStateOf(Settings())
     var starred by mutableStateOf(mapOf<String, MsgRef>())
     var pinned by mutableStateOf(mapOf<Long, String>())    // conversation -> pinned message key
+    var pinnedThreads by mutableStateOf(listOf<Long>())     // conversations pinned to the top of the list, in pin order
     /** bumped whenever the SMS database changes, so screens reload */
     var version by mutableIntStateOf(0)
 
@@ -65,9 +66,15 @@ object Store {
             val a = JSONArray(j); (0 until a.length()).map { a.getJSONObject(it) }
                 .map { MsgRef(it.getString("k"), it.getLong("t"), it.getLong("d")) }.associateBy { it.key }
         } ?: emptyMap()
+        pinnedThreads = sp.getString("pinnedThreads", "")!!.split(",").mapNotNull { it.toLongOrNull() }
         pinned = sp.getString("pinned", null)?.let { j ->
             val o = JSONObject(j); o.keys().asSequence().associate { it.toLong() to o.getString(it) }
         } ?: emptyMap()
+    }
+
+    fun togglePinThread(threadId: Long) {
+        pinnedThreads = if (threadId in pinnedThreads) pinnedThreads - threadId else listOf(threadId) + pinnedThreads
+        sp.edit().putString("pinnedThreads", pinnedThreads.joinToString(",")).apply()
     }
 
     fun toggleStar(key: String, threadId: Long, date: Long) {

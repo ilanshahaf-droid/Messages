@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.filled.MoreVert
@@ -89,6 +90,8 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
     val curId = ids.getOrNull(pager.currentPage)
     val cur = curId?.let { byId[it] }
     var menu by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(curId) { searching = false }
     // a brand-new conversation is not in the list yet: show the recipient's name
     var newTitle by remember(curId) { mutableStateOf<String?>(null) }
     LaunchedEffect(curId, cur == null) {
@@ -121,6 +124,7 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
                     if (cur != null && !cur.isGroup && !Classifier.isAlphaSender(cur.address)) IconButton(onClick = {
                         try { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + cur.address))) } catch (_: Exception) { }
                     }) { Icon(Icons.Filled.Call, "חיוג") }
+                    IconButton(onClick = { searching = !searching }) { Icon(Icons.Filled.Search, "חיפוש בשיחה") }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "אפשרויות") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -131,9 +135,10 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
             if (Store.settings.swipeHint && ids.size > 1) SwipeHint(pager.currentPage, ids.size, byId[ids.getOrNull(pager.currentPage - 1)], byId[ids.getOrNull(pager.currentPage + 1)],
                 onPrev = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
                 onNext = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } })
-            HorizontalPager(state = pager, modifier = Modifier.weight(1f), key = { ids[it] }) { page ->
+            HorizontalPager(state = pager, modifier = Modifier.weight(1f), key = { ids[it] }, userScrollEnabled = !searching) { page ->
                 val id = ids[page]
-                ConversationPage(id, byId[id]?.recipients, isDefault, group = byId[id]?.isGroup == true)
+                ConversationPage(id, byId[id]?.recipients, isDefault, group = byId[id]?.isGroup == true,
+                    searchOpen = searching && page == pager.currentPage, onCloseSearch = { searching = false })
             }
         }
     }
@@ -160,7 +165,8 @@ fun SwipeHint(page: Int, count: Int, prev: ThreadInfo?, next: ThreadInfo?, onPre
 
 @OptIn(ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Boolean, group: Boolean = false) {
+fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Boolean, group: Boolean = false,
+                     searchOpen: Boolean = false, onCloseSearch: () -> Unit = {}) {
     val ctx = LocalContext.current
     var msgs by remember(threadId) { mutableStateOf(listOf<Msg>()) }
     var recips by remember(threadId) { mutableStateOf(recipients0) }
@@ -217,6 +223,14 @@ fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Bool
         }
     }
     var highlight by remember(threadId) { mutableStateOf<String?>(null) }
+    // ---- search inside the conversation ----
+    var sq by remember(threadId) { mutableStateOf("") }
+    var mi by remember(threadId) { mutableStateOf(0) }
+    LaunchedEffect(searchOpen) { if (!searchOpen) sq = "" }
+    val dateQ = remember(sq) { ChatSearch.parseDate(sq) }
+    val matches = remember(sq, msgs) {
+        if (sq.isBlank()) emptyList() else msgs.asReversed().mapIndexedNotNull { i, m -> if (ChatSearch.matches(m, sq, dateQ)) i else null }
+    }
     val scrollScope = rememberCoroutineScope()
     fun scrollToKey(k: String) {
         val idx = msgs.asReversed().indexOfFirst { it.key == k }
@@ -224,6 +238,11 @@ fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Bool
             list.scrollToItem(idx, -200); highlight = k
             kotlinx.coroutines.delay(1800); if (highlight == k) highlight = null
         }
+    }
+    LaunchedEffect(matches, mi) {
+        val i = matches.getOrNull(mi) ?: return@LaunchedEffect
+        val k = msgs.asReversed().getOrNull(i)?.key ?: return@LaunchedEffect
+        list.animateScrollToItem(i, -250); highlight = k
     }
     LaunchedEffect(msgs.size) {
         if (msgs.isEmpty()) return@LaunchedEffect
@@ -246,6 +265,21 @@ fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Bool
             }
             IconButton(onClick = { Store.setPinned(threadId, null) }) { Text("✕", color = chat.meta) }
         }
+        if (searchOpen) ChatSearchBar(sq, { sq = it; mi = 0 }, if (sq.isBlank()) null else matches.size, mi,
+            isDate = dateQ != null,
+            onOlder = { if (mi < matches.size - 1) mi++ }, onNewer = { if (mi > 0) mi-- },
+            onPickDate = {
+                val c = java.util.Calendar.getInstance()
+                android.app.DatePickerDialog(ctx, { _, y, mo, d ->
+                    val start = java.util.Calendar.getInstance().apply { set(y, mo, d, 0, 0, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+                    val rev = msgs.asReversed()
+                    // earliest message on/after the chosen day
+                    val idx = rev.indexOfLast { it.date >= start }
+                    if (idx >= 0) scrollToKey(rev[idx].key)
+                    else android.widget.Toast.makeText(ctx, "אין הודעות מהתאריך הזה והלאה", android.widget.Toast.LENGTH_SHORT).show()
+                }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
+            },
+            onClose = { sq = ""; onCloseSearch() })
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true,
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val rev = msgs.asReversed()
@@ -258,7 +292,7 @@ fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Bool
                 Column(Modifier.padding(top = if (tail && !showDay) 6.dp else 0.dp)
                     .background(if (highlight == m.key) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)) {
                     if (showDay) DayChip(m.date)
-                    Bubble(m, s, tail = tail, onLong = { msgMenu = m },
+                    Bubble(m, s, tail = tail, onLong = { msgMenu = m }, query = if (searchOpen && dateQ == null) sq else null,
                         senderName = if (group && m.incoming && tail) m.from?.let { SmsRepo.contactName(ctx, it) ?: it } else null)
                 }
             }
@@ -397,7 +431,7 @@ fun Modifier.doodles(c: Color): Modifier = this.drawBehind {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Bubble(m: Msg, s: Settings, tail: Boolean = true, senderName: String? = null, onLong: () -> Unit) {
+fun Bubble(m: Msg, s: Settings, tail: Boolean = true, senderName: String? = null, query: String? = null, onLong: () -> Unit) {
     val ctx = LocalContext.current
     val chat = LocalChat.current
     val mine = !m.incoming
@@ -416,7 +450,7 @@ fun Bubble(m: Msg, s: Settings, tail: Boolean = true, senderName: String? = null
             if (senderName != null) Text(senderName, color = avatarColor(m.from ?: senderName), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = if (m.parts.isEmpty()) 0.dp else 6.dp, bottom = 2.dp))
             m.parts.forEach { p -> MmsPartView(p, fg, onLong) }
-            if (m.body.isNotEmpty()) Text(m.body, color = fg, fontSize = 16.sp, lineHeight = 22.sp,
+            if (m.body.isNotEmpty()) Text(ChatSearch.highlight(m.body, query, Color(0xFFFFE066).copy(alpha = 0.85f)), color = fg, fontSize = 16.sp, lineHeight = 22.sp,
                 modifier = Modifier.padding(horizontal = if (m.parts.isEmpty()) 0.dp else 6.dp))
             if (code != null) {
                 Spacer(Modifier.height(6.dp))
@@ -527,6 +561,42 @@ fun AttachMenu(onGallery: () -> Unit, onCamera: () -> Unit, onFile: () -> Unit, 
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(t.first, fontSize = 13.sp, color = chat.meta)
+            }
+        }
+    }
+}
+
+/** Search bar shown at the top of a conversation. */
+@Composable
+fun ChatSearchBar(q: String, onQ: (String) -> Unit, count: Int?, index: Int, isDate: Boolean,
+                  onOlder: () -> Unit, onNewer: () -> Unit, onPickDate: () -> Unit, onClose: () -> Unit) {
+    val chat = LocalChat.current
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { try { focus.requestFocus() } catch (_: Exception) { } }
+    androidx.activity.compose.BackHandler { onClose() }
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Search, null, tint = chat.meta, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f).padding(vertical = 11.dp)) {
+                    if (q.isEmpty()) Text("מילה, או תאריך: 24/12, דצמבר 2019, אתמול", color = chat.meta, fontSize = 15.sp, maxLines = 1)
+                    androidx.compose.foundation.text.BasicTextField(q, onQ, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary))
+                }
+            }
+            IconButton(onClick = onPickDate) { Text("📅", fontSize = 20.sp) }
+            IconButton(onClick = onClose) { Text("✕", fontSize = 18.sp, color = chat.meta) }
+        }
+        if (count != null) Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (count == 0) "לא נמצאו הודעות" else (if (isDate) "📅 " else "") + "${index + 1} מתוך $count" + (if (index == 0 && count > 1) " · החדשה ביותר" else ""),
+                Modifier.weight(1f), fontSize = 13.sp, color = chat.meta)
+            if (count > 0) {
+                TextButton(onClick = onOlder, enabled = index < count - 1) { Text("▲ קודמת") }
+                TextButton(onClick = onNewer, enabled = index > 0) { Text("▼ הבאה") }
             }
         }
     }

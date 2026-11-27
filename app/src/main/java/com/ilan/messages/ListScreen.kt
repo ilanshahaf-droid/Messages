@@ -100,6 +100,12 @@ fun filterThreads(threads: List<ThreadInfo>, tab: String, q: String): List<Threa
         val ql = q.lowercase()
         l = l.filter { it.title.lowercase().contains(ql) || it.address.contains(ql) || it.snippet.lowercase().contains(ql) }
     }
+    // pinned conversations first (most recently pinned on top), then the rest by date
+    val pins = Store.pinnedThreads
+    if (pins.isNotEmpty()) {
+        val (p, rest) = l.partition { it.id in pins }
+        l = p.sortedBy { pins.indexOf(it.id) } + rest
+    }
     return l
 }
 
@@ -313,6 +319,7 @@ fun ThreadRow(t: ThreadInfo, s: Settings, onClick: () -> Unit, onLong: () -> Uni
                 Text(t.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp,
                     fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal, color = MaterialTheme.colorScheme.onSurface)
                 Store.foldersOf(t.id).mapNotNull { id -> Store.folders.find { it.id == id }?.emoji }.forEach { Text(" $it", fontSize = 14.sp) }
+                if (t.id in Store.pinnedThreads) Text(" 📌", fontSize = 13.sp)
                 Spacer(Modifier.width(8.dp))
                 Text(fmtTime(t.date), fontSize = 12.sp,
                     color = if (unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -385,6 +392,10 @@ fun ThreadMenu(t: ThreadInfo, onDismiss: () -> Unit) {
                     TextButton(onClick = { Store.setOverride(t.address, null); onDismiss() }) { Text("חזרה לזיהוי אוטומטי") }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                val pinnedT = t.id in Store.pinnedThreads
+                TextButton(onClick = { Store.togglePinThread(t.id); onDismiss() }) {
+                    Text(if (pinnedT) "📌  בטל הצמדה מראש הרשימה" else "📌  הצמד לראש הרשימה")
+                }
                 if (t.unread > 0) TextButton(onClick = { SmsRepo.markRead(ctx, t.id); Store.bump(); onDismiss() }) { Text("סמן כנקרא") }
                 TextButton(onClick = { confirmDelete = true }) { Text("מחק שיחה", color = Color(0xFFD03B32)) }
             }
