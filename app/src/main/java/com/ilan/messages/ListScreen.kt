@@ -120,6 +120,13 @@ fun ListScreen(
     var topMenu by remember { mutableStateOf(false) }
     val s = Store.settings
     val shown = filterThreads(threads, tab, q)
+    var starredMsgs by remember { mutableStateOf(listOf<Pair<MsgRef, Msg?>>()) }
+    val starredMap = Store.starred
+    LaunchedEffect(tab, starredMap, Store.version) {
+        if (tab == "starred") starredMsgs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            starredMap.values.sortedByDescending { it.date }.map { it to SmsRepo.loadOne(ctx, it.key) }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -172,12 +179,27 @@ fun ListScreen(
             }
             item { CodeBanner() }
             item { TabsRow(threads, tab, onTab = { tab = it }, onAddFolder = { newFolder = true }) }
-            if (loaded && shown.isEmpty()) item {
+            if (tab == "starred") {
+                if (starredMsgs.isEmpty()) item {
+                    Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                        Text("אין הודעות מסומנות בכוכב.\nלחיצה ארוכה על הודעה ← ⭐ סמן בכוכב", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
+                }
+                items(starredMsgs, key = { "st" + it.first.key }) { (ref, m) ->
+                    val t = threads.firstOrNull { it.id == ref.threadId }
+                    StarredRow(ref, m, t, q) {
+                        ScrollTo.map[ref.threadId] = ref.key
+                        val ids = threads.map { it.id }.let { if (ref.threadId in it) it else listOf(ref.threadId) + it }
+                        onOpen(ids, ids.indexOf(ref.threadId))
+                    }
+                }
+            } else if (loaded && shown.isEmpty()) item {
                 Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
                     Text(if (q.isNotBlank()) "לא נמצאו שיחות" else "אין כאן שיחות", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            items(shown, key = { it.id }) { t ->
+            if (tab != "starred") items(shown, key = { it.id }) { t ->
                 ThreadRow(t, s, onClick = { onOpen(shown.map { it.id }, shown.indexOf(t)) }, onLong = { menuFor = t })
             }
         }
@@ -217,6 +239,7 @@ fun TabsRow(threads: List<ThreadInfo>, tab: String, onTab: (String) -> Unit, onA
         add(T("all", "הכל", 0))
         add(T("unread", "לא נקראו", threads.count { it.category != Category.SPAM && it.unread > 0 }))
         Category.entries.forEach { c -> add(T("cat:" + c.name, c.label, threads.count { it.category == c && it.unread > 0 })) }
+        add(T("starred", "⭐ מסומנות בכוכב", 0))
         Store.folders.forEach { f -> add(T("f:" + f.id, f.emoji + " " + f.name, 0)) }
     }
     LazyRow(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -411,4 +434,32 @@ class ListUi {
     val tab = mutableStateOf(Store.settings.defaultTab.let { t ->
         if (t.startsWith("f:") && Store.folders.none { "f:" + it.id == t }) "all" else t })
     val q = mutableStateOf("")
+}
+
+@Composable
+fun StarredRow(ref: MsgRef, m: Msg?, t: ThreadInfo?, q: String, onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    val text = m?.body?.ifBlank { if (m.parts.any { it.isImage }) "📷 תמונה" else if (m.parts.isNotEmpty()) "📎 קובץ" else "" } ?: "(ההודעה נמחקה)"
+    if (q.isNotBlank() && !text.contains(q, true) && t?.title?.contains(q, true) != true) return
+    val who = when {
+        m == null -> t?.title ?: ""
+        !m.incoming -> "אני ← " + (t?.title ?: "")
+        m.from != null -> SmsRepo.contactName(ctx, m.from) ?: m.from
+        else -> t?.title ?: ""
+    }
+    Row(Modifier.fillMaxWidth().clickable(enabled = m != null) { onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.Top) {
+        if (t != null) Avatar(t, 44) else Box(Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(who, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("⭐ " + fmtTime(ref.date), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(text, fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(LocalChat.current.chipSelected.copy(alpha = 0.5f)).padding(10.dp, 6.dp))
+        }
+    }
 }

@@ -306,6 +306,23 @@ object SmsRepo {
         return if (out.size > limit) out.subList(out.size - limit, out.size).toList() else out
     }
 
+    /** Loads one message by its key ("s123" / "m45"); used for the starred list. */
+    fun loadOne(ctx: Context, key: String): Msg? = try {
+        val id = key.drop(1).toLong()
+        if (key.startsWith("s")) ctx.contentResolver.query(Uri.withAppendedPath(Telephony.Sms.CONTENT_URI, id.toString()),
+            arrayOf(Telephony.Sms._ID, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.ADDRESS), null, null, null)?.use { c ->
+            if (c.moveToFirst()) Msg(c.getLong(0), c.getString(1) ?: "", c.getLong(2), c.getInt(3), from = c.getString(4)) else null
+        } else ctx.contentResolver.query(Uri.withAppendedPath(Telephony.Mms.CONTENT_URI, id.toString()),
+            arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX), null, null, null)?.use { c ->
+            if (!c.moveToFirst()) null else {
+                val (text, parts) = Mms.parts(ctx, id)
+                val inbox = c.getInt(2) == Telephony.Mms.MESSAGE_BOX_INBOX
+                Msg(id, text, c.getLong(1) * 1000, if (inbox) Telephony.Sms.MESSAGE_TYPE_INBOX else Telephony.Sms.MESSAGE_TYPE_SENT,
+                    true, parts, if (inbox) Mms.sender(ctx, id) else null)
+            }
+        }
+    } catch (_: Exception) { null }
+
     fun markRead(ctx: Context, threadId: Long) {
         if (!isDefault(ctx)) return
         try {

@@ -5,7 +5,7 @@ object Otp {
         "קוד", "סיסמ", "אימות", "אישור כניסה", "סיסמה חד", "code", "otp", "pin", "verification",
         "passcode", "password", "one-time", "מספר זיהוי", "לאימות", "להתחברות", "כניסה"
     )
-    private val codeRe = Regex("(?<![\\d/.:,₪$-])(\\d{3}[- ]\\d{3}|\\d{4,8})(?![\\d/.:,%₪$])")
+    private val codeRe = Regex("(?<![A-Za-z\\d/.:,₪$@-])(\\d{3}[- ]\\d{3}|[A-Za-z]{0,4}\\d{4,8}[A-Za-z]{0,4})(?![A-Za-z\\d/.:,%₪$@])")
     private val gRe = Regex("\\b[A-Z]{1,3}-(\\d{4,8})\\b")
 
     /** Returns a one-time code found in the message, or null. */
@@ -18,8 +18,10 @@ object Otp {
         val kwPos = keywords.mapNotNull { k -> low.indexOf(k).takeIf { it >= 0 } }
         val matches = codeRe.findAll(body).filter { m ->
             val v = m.value.replace("-", "").replace(" ", "")
+            val digits = v.filter { it.isDigit() }
             // skip things that look like years or phone numbers
-            !(v.length == 4 && v.startsWith("20") && v.toInt() in 2000..2099) && !(v.startsWith("05") && v.length >= 8)
+            !(v == digits && digits.length == 4 && digits.startsWith("20") && digits.toInt() in 2000..2099) &&
+                !(digits.startsWith("05") && digits.length >= 9) && !(digits.startsWith("972") && digits.length >= 11)
         }.toList()
         if (matches.isEmpty()) return null
         val best = matches.minByOrNull { m -> kwPos.minOf { kotlin.math.abs(it - m.range.first) } } ?: return null

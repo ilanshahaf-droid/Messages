@@ -101,7 +101,7 @@ fun SettingsScreen(isDefault: Boolean, onRequestDefault: () -> Unit, onBack: () 
                 Text("איזו רשימה תוצג כשפותחים את האפליקציה", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 val opts = listOf("all" to "הכל", "unread" to "לא נקראו") +
-                    Category.entries.map { "cat:" + it.name to (it.emoji + " " + it.label) } +
+                    Category.entries.map { "cat:" + it.name to (it.emoji + " " + it.label) } + listOf("starred" to "⭐ מסומנות בכוכב") +
                     Store.folders.map { "f:" + it.id to (it.emoji + " " + it.name) }
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {

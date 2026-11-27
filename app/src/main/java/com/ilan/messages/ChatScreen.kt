@@ -216,10 +216,36 @@ fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Bool
                 ?: SmsRepo.threadRecipients(ctx)[threadId]?.takeIf { it.isNotEmpty() }
         }
     }
-    LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.scrollToItem(0) }
+    var highlight by remember(threadId) { mutableStateOf<String?>(null) }
+    val scrollScope = rememberCoroutineScope()
+    fun scrollToKey(k: String) {
+        val idx = msgs.asReversed().indexOfFirst { it.key == k }
+        if (idx >= 0) scrollScope.launch {
+            list.scrollToItem(idx, -200); highlight = k
+            kotlinx.coroutines.delay(1800); if (highlight == k) highlight = null
+        }
+    }
+    LaunchedEffect(msgs.size) {
+        if (msgs.isEmpty()) return@LaunchedEffect
+        val target = ScrollTo.map.remove(threadId)
+        if (target != null && msgs.any { it.key == target }) scrollToKey(target) else list.scrollToItem(0)
+    }
 
     val chat = LocalChat.current
     Column(Modifier.fillMaxSize().background(chat.wallpaper).then(if (s.pattern) Modifier.doodles(chat.doodle) else Modifier)) {
+        val pinKey = Store.pinned[threadId]
+        val pinMsg = pinKey?.let { k -> msgs.firstOrNull { it.key == k } }
+        if (pinMsg != null) Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+            .clickable { scrollToKey(pinMsg.key) }.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("📌", fontSize = 16.sp); Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("הודעה מוצמדת", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                Text(pinMsg.body.ifBlank { if (pinMsg.parts.any { it.isImage }) "📷 תמונה" else "📎 קובץ" }.replace('\n', ' '),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, color = chat.onTheirs)
+            }
+            IconButton(onClick = { Store.setPinned(threadId, null) }) { Text("✕", color = chat.meta) }
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true,
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val rev = msgs.asReversed()
@@ -229,7 +255,8 @@ fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Bool
                 val showDay = older == null || !sameDay(older.date, m.date)
                 // tail only on the first bubble of a run from the same side
                 val tail = showDay || older == null || older.incoming != m.incoming
-                Column(Modifier.padding(top = if (tail && !showDay) 6.dp else 0.dp)) {
+                Column(Modifier.padding(top = if (tail && !showDay) 6.dp else 0.dp)
+                    .background(if (highlight == m.key) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)) {
                     if (showDay) DayChip(m.date)
                     Bubble(m, s, tail = tail, onLong = { msgMenu = m },
                         senderName = if (group && m.incoming && tail) m.from?.let { SmsRepo.contactName(ctx, it) ?: it } else null)
@@ -294,6 +321,14 @@ fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Bool
             title = { Text("הודעה") },
             text = {
                 Column {
+                    val isStar = m.key in Store.starred
+                    TextButton(onClick = { Store.toggleStar(m.key, threadId, m.date); msgMenu = null }) {
+                        Text(if (isStar) "☆  הסר כוכב" else "⭐  סמן בכוכב")
+                    }
+                    val isPin = Store.pinned[threadId] == m.key
+                    TextButton(onClick = { Store.setPinned(threadId, if (isPin) null else m.key); msgMenu = null }) {
+                        Text(if (isPin) "📌  בטל הצמדה" else "📌  הצמד לראש השיחה")
+                    }
                     TextButton(onClick = { Clip.copy(ctx, m.body); msgMenu = null }) { Text("העתק את כל הטקסט") }
                     Otp.find(m.body)?.let { c -> TextButton(onClick = { Clip.copy(ctx, c); msgMenu = null }) { Text("העתק קוד $c") } }
                     TextButton(onClick = {
@@ -390,7 +425,8 @@ fun Bubble(m: Msg, s: Settings, tail: Boolean = true, senderName: String? = null
                     Text("📋  העתק $code", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                 }
             }
-            Row(Modifier.align(Alignment.End).padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.align(Alignment.End).padding(top = 1.dp, start = 6.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (m.key in Store.starred) { Text("⭐", fontSize = 10.sp); Spacer(Modifier.width(3.dp)) }
                 Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(m.date)), color = chat.meta, fontSize = 11.sp)
                 if (mine) {
                     Spacer(Modifier.width(3.dp))
@@ -495,6 +531,9 @@ fun AttachMenu(onGallery: () -> Unit, onCamera: () -> Unit, onFile: () -> Unit, 
         }
     }
 }
+
+/** Message to scroll to when a conversation opens (from the starred list). */
+object ScrollTo { val map = HashMap<Long, String>() }
 
 /** Text waiting to be put into a conversation's input (e.g. shared from another app). */
 object Drafts { val map = HashMap<Long, String>() }

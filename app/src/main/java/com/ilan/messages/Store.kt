@@ -18,6 +18,9 @@ enum class Category(val label: String, val emoji: String) {
 
 data class Folder(val id: String, val name: String, val emoji: String)
 
+/** A starred message: its key ("s123" = SMS, "m45" = MMS), conversation and time. */
+data class MsgRef(val key: String, val threadId: Long, val date: Long)
+
 data class Settings(
     val themeMode: Int = 0,            // 0 system, 1 light, 2 dark
     val accent: Long = 0xFF1DAA61L,      // WhatsApp green
@@ -44,6 +47,8 @@ object Store {
     var threadFolders by mutableStateOf(mapOf<Long, Set<String>>())
     var overrides by mutableStateOf(mapOf<String, Category>())
     var settings by mutableStateOf(Settings())
+    var starred by mutableStateOf(mapOf<String, MsgRef>())
+    var pinned by mutableStateOf(mapOf<Long, String>())    // conversation -> pinned message key
     /** bumped whenever the SMS database changes, so screens reload */
     var version by mutableIntStateOf(0)
 
@@ -55,7 +60,30 @@ object Store {
 
     fun bump() { version++ }
 
+    private fun loadMarks() {
+        starred = sp.getString("starred", null)?.let { j ->
+            val a = JSONArray(j); (0 until a.length()).map { a.getJSONObject(it) }
+                .map { MsgRef(it.getString("k"), it.getLong("t"), it.getLong("d")) }.associateBy { it.key }
+        } ?: emptyMap()
+        pinned = sp.getString("pinned", null)?.let { j ->
+            val o = JSONObject(j); o.keys().asSequence().associate { it.toLong() to o.getString(it) }
+        } ?: emptyMap()
+    }
+
+    fun toggleStar(key: String, threadId: Long, date: Long) {
+        starred = if (key in starred) starred - key else starred + (key to MsgRef(key, threadId, date))
+        val a = JSONArray(); starred.values.forEach { a.put(JSONObject().put("k", it.key).put("t", it.threadId).put("d", it.date)) }
+        sp.edit().putString("starred", a.toString()).apply()
+    }
+
+    fun setPinned(threadId: Long, key: String?) {
+        pinned = if (key == null) pinned - threadId else pinned + (threadId to key)
+        val o = JSONObject(); pinned.forEach { (t, k) -> o.put(t.toString(), k) }
+        sp.edit().putString("pinned", o.toString()).apply()
+    }
+
     private fun load() {
+        loadMarks()
         val fj = sp.getString("folders", null)
         folders = if (fj == null) listOf(
             Folder("fav", "מועדפים", "⭐"),
