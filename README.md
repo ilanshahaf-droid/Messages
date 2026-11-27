@@ -1,4 +1,4 @@
-# הודעות (Messages)
+# ההודעות שלי (Messages)
 
 אפליקציית SMS אישית ל-Android, מחליפה את Google Messages.
 

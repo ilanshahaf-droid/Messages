@@ -202,6 +202,7 @@ fun AppRoot(act: MainActivity, screenState: androidx.compose.runtime.MutableStat
             pending.value = null
         }
     }
+    val listUi = remember { ListUi() }
     AppTheme {
         val sc = screenState.value
         if (sc != Screen.List) BackHandler { screenState.value = Screen.List }
@@ -210,7 +211,7 @@ fun AppRoot(act: MainActivity, screenState: androidx.compose.runtime.MutableStat
                 onRequestDefault = { act.requestDefault() },
                 onOpen = { ids, i -> screenState.value = Screen.Chat(ids, i) },
                 onNew = { screenState.value = Screen.New() },
-                onSettings = { screenState.value = Screen.Settings })
+                onSettings = { screenState.value = Screen.Settings }, ui = listUi)
             is Screen.Chat -> ChatPager(threads, sc.ids, sc.start, isDefault, onBack = { screenState.value = Screen.List })
             is Screen.New -> NewMessageScreen(threads, sc.to, sc.text, isDefault,
                 onBack = { screenState.value = Screen.List },

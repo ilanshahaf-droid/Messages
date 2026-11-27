@@ -106,10 +106,13 @@ fun filterThreads(threads: List<ThreadInfo>, tab: String, q: String): List<Threa
 fun ListScreen(
     threads: List<ThreadInfo>, loaded: Boolean, isDefault: Boolean,
     onRequestDefault: () -> Unit, onOpen: (List<Long>, Int) -> Unit, onNew: () -> Unit, onSettings: () -> Unit
+,
+    ui: ListUi = remember { ListUi() }
 ) {
     val ctx = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf("all") }
-    var q by rememberSaveable { mutableStateOf("") }
+    // kept in AppRoot, so the list returns to the same place (and filter) after leaving a chat
+    var tab by ui.tab
+    var q by ui.q
     var menuFor by remember { mutableStateOf<ThreadInfo?>(null) }
     var newFolder by remember { mutableStateOf(false) }
     var topMenu by remember { mutableStateOf(false) }
@@ -119,7 +122,7 @@ fun ListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("הודעות", fontWeight = FontWeight.Bold, fontSize = 26.sp, color = MaterialTheme.colorScheme.primary) },
+                title = { Text("ההודעות שלי", fontWeight = FontWeight.Bold, fontSize = 26.sp, color = MaterialTheme.colorScheme.primary) },
                 actions = {
                     IconButton(onClick = { topMenu = true }) { Icon(Icons.Filled.MoreVert, "תפריט") }
                     DropdownMenu(topMenu, { topMenu = false }) {
@@ -139,7 +142,7 @@ fun ListScreen(
             }
         }
     ) { pad ->
-        LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+        LazyColumn(Modifier.padding(pad).fillMaxSize(), state = ui.list, contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
                 // WhatsApp-style search pill
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(28.dp))
@@ -262,12 +265,12 @@ fun Avatar(t: ThreadInfo, size: Int) {
 @Composable
 fun ThreadRow(t: ThreadInfo, s: Settings, onClick: () -> Unit, onLong: () -> Unit) {
     val unread = t.unread > 0
-    val vPad = if (s.compactList) 7.dp else 11.dp
+    val vPad = if (s.compactList) 9.dp else 15.dp
     Row(
         Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 16.dp, vertical = vPad),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (s.showAvatars) { Avatar(t, if (s.compactList) 44 else 54); Spacer(Modifier.width(14.dp)) }
+        if (s.showAvatars) { Avatar(t, if (s.compactList) 46 else 56); Spacer(Modifier.width(16.dp)) }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(t.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp,
@@ -278,7 +281,7 @@ fun ThreadRow(t: ThreadInfo, s: Settings, onClick: () -> Unit, onLong: () -> Uni
                     color = if (unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal)
             }
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(5.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (t.lastType != android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX) {
                     Text("✓ ", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -386,4 +389,11 @@ fun FolderDialog(folder: Folder?, onDismiss: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } }
     )
+}
+
+/** List-screen state that must survive opening a conversation. */
+class ListUi {
+    val list = androidx.compose.foundation.lazy.LazyListState()
+    val tab = mutableStateOf("all")
+    val q = mutableStateOf("")
 }
