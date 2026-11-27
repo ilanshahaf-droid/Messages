@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -143,13 +147,22 @@ fun SwipeHint(page: Int, count: Int, prev: ThreadInfo?, next: ThreadInfo?, onPre
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ConversationPage(threadId: Long, address: String?, isDefault: Boolean) {
     val ctx = LocalContext.current
     var msgs by remember(threadId) { mutableStateOf(listOf<Msg>()) }
     var addr by remember(threadId) { mutableStateOf(address) }
-    var text by rememberSaveable(threadId) { mutableStateOf("") }
+    var tv by remember(threadId) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    var emoji by remember(threadId) { mutableStateOf(false) }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    LaunchedEffect(pressed) { if (pressed) emoji = false }
+    val imeVisible = androidx.compose.foundation.layout.WindowInsets.isImeVisible
+    LaunchedEffect(imeVisible) { if (imeVisible) emoji = false }   // tapping the text field brings the keyboard back
+    androidx.activity.compose.BackHandler(enabled = emoji) { emoji = false }
     var msgMenu by remember { mutableStateOf<Msg?>(null) }
     val ver = Store.version
     val list = rememberLazyListState()
@@ -180,27 +193,38 @@ fun ConversationPage(threadId: Long, address: String?, isDefault: Boolean) {
                 }
             }
         }
-        // WhatsApp-style input: white pill + round green button, floating over the wallpaper
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+        // WhatsApp-style input: white pill (emoji button + text) + round green send button
+        Row(Modifier.fillMaxWidth().then(if (emoji) Modifier else Modifier.navigationBarsPadding().imePadding())
             .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
-            Box(Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).background(chat.theirs)
-                .padding(horizontal = 18.dp, vertical = 14.dp)) {
-                if (text.isEmpty()) Text(if (isDefault) "הודעה" else "הגדר כברירת מחדל כדי לשלוח", color = chat.meta, fontSize = 17.sp)
-                androidx.compose.foundation.text.BasicTextField(text, { text = it }, enabled = isDefault, maxLines = 6,
-                    modifier = Modifier.fillMaxWidth(),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, color = chat.onTheirs),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary))
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).background(chat.theirs)
+                .padding(start = 6.dp, end = 16.dp), verticalAlignment = Alignment.Bottom) {
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = isDefault) {
+                    if (emoji) { emoji = false; try { focus.requestFocus() } catch (_: Exception) { }; keyboard?.show() }
+                    else { keyboard?.hide(); emoji = true }
+                }, contentAlignment = Alignment.Center) {
+                    if (emoji) Text("⌨", fontSize = 22.sp, color = chat.meta)
+                    else Icon(Icons.Filled.Face, "אימוג'י", tint = chat.meta)
+                }
+                Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
+                    if (tv.text.isEmpty()) Text(if (isDefault) "הודעה" else "הגדר כברירת מחדל כדי לשלוח", color = chat.meta, fontSize = 17.sp)
+                    androidx.compose.foundation.text.BasicTextField(tv, { tv = it }, enabled = isDefault, maxLines = 6,
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                        interactionSource = press,
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, color = chat.onTheirs),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary))
+                }
             }
             Spacer(Modifier.width(6.dp))
-            val can = text.isNotBlank() && addr != null && isDefault
+            val can = tv.text.isNotBlank() && addr != null && isDefault
             Box(Modifier.size(50.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = if (can) 1f else 0.55f))
                 .clickable(enabled = can) {
-                    val t = text; text = ""
+                    val t = tv.text; tv = androidx.compose.ui.text.input.TextFieldValue("")
                     SmsRepo.send(ctx, addr!!, t)
                 }, contentAlignment = Alignment.Center) {
                 Icon(Icons.AutoMirrored.Filled.Send, "שלח", tint = MaterialTheme.colorScheme.onPrimary)
             }
         }
+        if (emoji) EmojiPanel(onPick = { e -> tv = Emojis.insert(tv, e) }, onBackspace = { tv = Emojis.backspace(tv) })
     }
 
     msgMenu?.let { m ->
