@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         try { contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, observer) } catch (_: Exception) { }
+        try { contentResolver.registerContentObserver(Telephony.Mms.CONTENT_URI, true, observer) } catch (_: Exception) { }
         Store.bump()
     }
 

@@ -52,6 +52,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,7 +102,8 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
                         Column {
                             Text(cur?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             val sub = buildString {
-                                if (cur?.name != null) append(cur.address)
+                                if (cur?.isGroup == true) append("${cur.recipients.size} משתתפים")
+                                else if (cur?.name != null) append(cur.address)
                                 if (ids.size > 1) { if (isNotEmpty()) append(" · "); append("${pager.currentPage + 1} מתוך ${ids.size}") }
                             }
                             if (sub.isNotEmpty()) Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -107,7 +111,7 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
                     }
                 },
                 actions = {
-                    if (cur != null && !Classifier.isAlphaSender(cur.address)) IconButton(onClick = {
+                    if (cur != null && !cur.isGroup && !Classifier.isAlphaSender(cur.address)) IconButton(onClick = {
                         try { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + cur.address))) } catch (_: Exception) { }
                     }) { Icon(Icons.Filled.Call, "חיוג") }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "אפשרויות") }
@@ -122,7 +126,7 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
                 onNext = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } })
             HorizontalPager(state = pager, modifier = Modifier.weight(1f), key = { ids[it] }) { page ->
                 val id = ids[page]
-                ConversationPage(id, byId[id]?.address, isDefault)
+                ConversationPage(id, byId[id]?.recipients, isDefault, group = byId[id]?.isGroup == true)
             }
         }
     }
@@ -149,10 +153,40 @@ fun SwipeHint(page: Int, count: Int, prev: ThreadInfo?, next: ThreadInfo?, onPre
 
 @OptIn(ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun ConversationPage(threadId: Long, address: String?, isDefault: Boolean) {
+fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Boolean, group: Boolean = false) {
     val ctx = LocalContext.current
     var msgs by remember(threadId) { mutableStateOf(listOf<Msg>()) }
-    var addr by remember(threadId) { mutableStateOf(address) }
+    var recips by remember(threadId) { mutableStateOf(recipients0) }
+    val addr: String? = recips?.firstOrNull()
+    var atts by remember(threadId) { mutableStateOf(listOf<Attachment>()) }
+    var attachMenu by remember(threadId) { mutableStateOf(false) }
+    var sending by remember(threadId) { mutableStateOf(false) }
+    val scopeS = rememberCoroutineScope()
+    var camFile by remember { mutableStateOf<android.net.Uri?>(null) }
+    fun addAtts(uris: List<android.net.Uri>, hint: String? = null) {
+        val new = uris.mapNotNull { Mms.describe(ctx, it, hint) }
+        atts = (atts + new).take(5)
+    }
+    val pickMedia = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(5)) { addAtts(it) }
+    val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { addAtts(it) }
+    val takePhoto = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok -> camFile?.let { if (ok) addAtts(listOf(it), "image/jpeg") } }
+    fun openCamera() {
+        val (_, u) = Mms.cameraFile(ctx); camFile = u
+        try { takePhoto.launch(u) } catch (_: Exception) { android.widget.Toast.makeText(ctx, "לא נמצאה אפליקציית מצלמה", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+    fun doSend(text: String, list: List<Attachment>, onDone: () -> Unit = {}) {
+        val r = recips ?: return
+        if (list.isEmpty() && r.size == 1) { SmsRepo.send(ctx, r[0], text); onDone(); return }
+        sending = true
+        scopeS.launch {
+            val err = withContext(Dispatchers.IO) { Mms.send(ctx, r, text, list) }
+            sending = false
+            if (err != null) android.widget.Toast.makeText(ctx, err, android.widget.Toast.LENGTH_LONG).show() else onDone()
+        }
+    }
     var tv by remember(threadId) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     var emoji by remember(threadId) { mutableStateOf(false) }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -170,8 +204,8 @@ fun ConversationPage(threadId: Long, address: String?, isDefault: Boolean) {
 
     LaunchedEffect(threadId, ver) {
         msgs = withContext(Dispatchers.IO) { SmsRepo.loadMessages(ctx, threadId) }
-        if (addr == null) addr = withContext(Dispatchers.IO) {
-            (SmsRepo.cached ?: SmsRepo.loadThreads(ctx)).find { it.id == threadId }?.address
+        if (recips == null) recips = withContext(Dispatchers.IO) {
+            (SmsRepo.cached ?: SmsRepo.loadThreads(ctx)).find { it.id == threadId }?.recipients
         }
     }
     LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.scrollToItem(0) }
@@ -181,7 +215,7 @@ fun ConversationPage(threadId: Long, address: String?, isDefault: Boolean) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true,
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val rev = msgs.asReversed()
-            items(rev.size, key = { rev[it].id }) { i ->
+            items(rev.size, key = { rev[it].key }) { i ->
                 val m = rev[i]
                 val older = rev.getOrNull(i + 1)
                 val showDay = older == null || !sameDay(older.date, m.date)
@@ -189,10 +223,17 @@ fun ConversationPage(threadId: Long, address: String?, isDefault: Boolean) {
                 val tail = showDay || older == null || older.incoming != m.incoming
                 Column(Modifier.padding(top = if (tail && !showDay) 6.dp else 0.dp)) {
                     if (showDay) DayChip(m.date)
-                    Bubble(m, s, tail = tail, onLong = { msgMenu = m })
+                    Bubble(m, s, tail = tail, onLong = { msgMenu = m },
+                        senderName = if (group && m.incoming && tail) m.from?.let { SmsRepo.contactName(ctx, it) ?: it } else null)
                 }
             }
         }
+        if (atts.isNotEmpty()) AttachmentStrip(atts, onRemove = { a -> atts = atts - a })
+        if (attachMenu) AttachMenu(
+            onGallery = { attachMenu = false; pickMedia.launch(androidx.activity.result.PickVisualMediaRequest()) },
+            onCamera = { attachMenu = false; openCamera() },
+            onFile = { attachMenu = false; pickFile.launch(arrayOf("*/*")) },
+            onDismiss = { attachMenu = false })
         // WhatsApp-style input: white pill (emoji button + text) + round green send button
         Row(Modifier.fillMaxWidth().then(if (emoji) Modifier else Modifier.navigationBarsPadding().imePadding())
             .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
@@ -213,15 +254,28 @@ fun ConversationPage(threadId: Long, address: String?, isDefault: Boolean) {
                         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, color = chat.onTheirs),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary))
                 }
+                if (isDefault) {
+                    Box(Modifier.size(44.dp, 48.dp).clip(CircleShape).clickable { attachMenu = !attachMenu; emoji = false },
+                        contentAlignment = Alignment.Center) {
+                        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_attach), "צירוף", tint = chat.meta,
+                            modifier = Modifier.graphicsLayer(rotationZ = 45f))
+                    }
+                    if (tv.text.isEmpty() && atts.isEmpty()) Box(Modifier.size(44.dp, 48.dp).clip(CircleShape).clickable { openCamera() },
+                        contentAlignment = Alignment.Center) {
+                        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_camera), "מצלמה", tint = chat.meta)
+                    }
+                }
             }
             Spacer(Modifier.width(6.dp))
-            val can = tv.text.isNotBlank() && addr != null && isDefault
+            val can = (tv.text.isNotBlank() || atts.isNotEmpty()) && recips != null && isDefault && !sending
             Box(Modifier.size(50.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = if (can) 1f else 0.55f))
                 .clickable(enabled = can) {
-                    val t = tv.text; tv = androidx.compose.ui.text.input.TextFieldValue("")
-                    SmsRepo.send(ctx, addr!!, t)
+                    val t = tv.text; val list = atts
+                    doSend(t, list) { tv = androidx.compose.ui.text.input.TextFieldValue(""); atts = emptyList() }
+                    if (list.isEmpty() && (recips?.size ?: 0) == 1) tv = androidx.compose.ui.text.input.TextFieldValue("")
                 }, contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Filled.Send, "שלח", tint = MaterialTheme.colorScheme.onPrimary)
+                if (sending) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                else Icon(Icons.AutoMirrored.Filled.Send, "שלח", tint = MaterialTheme.colorScheme.onPrimary)
             }
         }
         if (emoji) EmojiPanel(onPick = { e -> tv = Emojis.insert(tv, e) }, onBackspace = { tv = Emojis.backspace(tv) })
@@ -238,10 +292,17 @@ fun ConversationPage(threadId: Long, address: String?, isDefault: Boolean) {
                         ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.body), "שיתוף"))
                         msgMenu = null
                     }) { Text("שתף") }
-                    if (m.failed && addr != null) TextButton(onClick = {
-                        SmsRepo.deleteMessage(ctx, m.id); SmsRepo.send(ctx, addr!!, m.body); msgMenu = null
+                    m.parts.firstOrNull { it.isImage || it.isVideo }?.let { p ->
+                        TextButton(onClick = {
+                            android.widget.Toast.makeText(ctx, if (Mms.saveToGallery(ctx, p)) "נשמר בגלריה" else "השמירה נכשלה", android.widget.Toast.LENGTH_SHORT).show()
+                            msgMenu = null
+                        }) { Text("שמור בגלריה") }
+                    }
+                    m.parts.firstOrNull()?.let { p -> TextButton(onClick = { Mms.open(ctx, p, share = true); msgMenu = null }) { Text("שתף את הקובץ") } }
+                    if (m.failed && !m.isMms && addr != null) TextButton(onClick = {
+                        SmsRepo.deleteMessage(ctx, m); doSend(m.body, emptyList()); msgMenu = null
                     }) { Text("שלח שוב") }
-                    if (isDefault) TextButton(onClick = { SmsRepo.deleteMessage(ctx, m.id); Store.bump(); msgMenu = null }) {
+                    if (isDefault) TextButton(onClick = { SmsRepo.deleteMessage(ctx, m); Store.bump(); msgMenu = null }) {
                         Text("מחק הודעה", color = Color(0xFFD03B32))
                     }
                 }
@@ -293,7 +354,7 @@ fun Modifier.doodles(c: Color): Modifier = this.drawBehind {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Bubble(m: Msg, s: Settings, tail: Boolean = true, onLong: () -> Unit) {
+fun Bubble(m: Msg, s: Settings, tail: Boolean = true, senderName: String? = null, onLong: () -> Unit) {
     val ctx = LocalContext.current
     val chat = LocalChat.current
     val mine = !m.incoming
@@ -308,8 +369,12 @@ fun Bubble(m: Msg, s: Settings, tail: Boolean = true, onLong: () -> Unit) {
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Column(Modifier.widthIn(min = 80.dp, max = 300.dp).shadow(0.6.dp, shape).clip(shape).background(color)
             .combinedClickable(onClick = {}, onLongClick = onLong)
-            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 4.dp)) {
-            Text(m.body, color = fg, fontSize = 16.sp, lineHeight = 22.sp)
+            .padding(start = if (m.parts.isEmpty()) 10.dp else 4.dp, end = if (m.parts.isEmpty()) 10.dp else 4.dp, top = if (m.parts.isEmpty()) 6.dp else 4.dp, bottom = 4.dp)) {
+            if (senderName != null) Text(senderName, color = avatarColor(m.from ?: senderName), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = if (m.parts.isEmpty()) 0.dp else 6.dp, bottom = 2.dp))
+            m.parts.forEach { p -> MmsPartView(p, fg, onLong) }
+            if (m.body.isNotEmpty()) Text(m.body, color = fg, fontSize = 16.sp, lineHeight = 22.sp,
+                modifier = Modifier.padding(horizontal = if (m.parts.isEmpty()) 0.dp else 6.dp))
             if (code != null) {
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primary)
@@ -327,6 +392,97 @@ fun Bubble(m: Msg, s: Settings, tail: Boolean = true, onLong: () -> Unit) {
                         else -> Text("✓", color = Color(0xFF53BDEB), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun MmsPartView(p: MmsPart, fg: Color, onLong: () -> Unit) {
+    val ctx = LocalContext.current
+    if (p.isImage) {
+        var bmp by remember(p.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
+        LaunchedEffect(p.id) { bmp = withContext(Dispatchers.IO) { Mms.thumbnail(ctx, p) } }
+        val b = bmp
+        val ratio = if (b != null && b.height > 0) (b.width.toFloat() / b.height).coerceIn(0.5f, 2f) else 1.3f
+        Box(Modifier.width(260.dp).aspectRatio(ratio).clip(RoundedCornerShape(8.dp)).background(Color(0x22000000))
+            .combinedClickable(onClick = { Mms.open(ctx, p) }, onLongClick = onLong), contentAlignment = Alignment.Center) {
+            if (b != null) androidx.compose.foundation.Image(b.asImageBitmap(), "תמונה", Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        }
+        Spacer(Modifier.height(3.dp))
+    } else {
+        val icon = when { p.isVideo -> "🎬"; p.isAudio -> "🎵"; p.type.contains("vcard") -> "👤"; else -> "📄" }
+        Row(Modifier.widthIn(min = 200.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x14000000))
+            .combinedClickable(onClick = { Mms.open(ctx, p) }, onLongClick = onLong).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(icon, fontSize = 26.sp); Spacer(Modifier.width(10.dp))
+            Column {
+                Text(p.name ?: when { p.isVideo -> "סרטון"; p.isAudio -> "הקלטה"; else -> "קובץ" }, color = fg, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("לחץ לפתיחה", color = fg.copy(alpha = 0.6f), fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+    }
+}
+
+/** Selected attachments, shown above the input (with X to remove). */
+@Composable
+fun AttachmentStrip(atts: List<Attachment>, onRemove: (Attachment) -> Unit) {
+    val ctx = LocalContext.current
+    val chat = LocalChat.current
+    androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(atts.size) { i ->
+            val a = atts[i]
+            Box(Modifier.size(84.dp).clip(RoundedCornerShape(12.dp)).background(chat.theirs)) {
+                if (a.type.startsWith("image/")) {
+                    var bmp by remember(a.uri) { mutableStateOf<android.graphics.Bitmap?>(null) }
+                    LaunchedEffect(a.uri) {
+                        bmp = withContext(Dispatchers.IO) {
+                            try {
+                                val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
+                                ctx.contentResolver.openInputStream(a.uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                            } catch (_: Exception) { null }
+                        }
+                    }
+                    bmp?.let { androidx.compose.foundation.Image(it.asImageBitmap(), null, Modifier.fillMaxSize(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+                } else Column(Modifier.fillMaxSize().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Text(if (a.type.startsWith("video/")) "🎬" else "📄", fontSize = 24.sp)
+                    Text(a.name, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = chat.onTheirs)
+                }
+                Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).clip(CircleShape).background(Color(0xAA000000))
+                    .clickable { onRemove(a) }, contentAlignment = Alignment.Center) {
+                    Text("✕", color = Color.White, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+/** WhatsApp-like attach menu: round coloured buttons. */
+@Composable
+fun AttachMenu(onGallery: () -> Unit, onCamera: () -> Unit, onFile: () -> Unit, onDismiss: () -> Unit) {
+    val chat = LocalChat.current
+    androidx.activity.compose.BackHandler { onDismiss() }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).shadow(3.dp, RoundedCornerShape(20.dp))
+        .clip(RoundedCornerShape(20.dp)).background(chat.theirs).padding(vertical = 16.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly) {
+        listOf(
+            Triple("גלריה", R.drawable.ic_image, Color(0xFFBF59CF)) to onGallery,
+            Triple("מצלמה", R.drawable.ic_camera, Color(0xFFFF2E74)) to onCamera,
+            Triple("מסמך", R.drawable.ic_doc, Color(0xFF7F66FF)) to onFile
+        ).forEach { (t, action) ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { action() }.padding(6.dp)) {
+                Box(Modifier.size(54.dp).clip(CircleShape).background(t.third), contentAlignment = Alignment.Center) {
+                    Icon(androidx.compose.ui.res.painterResource(t.second), t.first, tint = Color.White)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(t.first, fontSize = 13.sp, color = chat.meta)
             }
         }
     }

@@ -24,12 +24,18 @@ data class ThreadInfo(
     val lastIncomingBody: String?,
     val lastIncomingDate: Long,
     val hasOutgoing: Boolean,
-    val category: Category
+    val category: Category,
+    val recipients: List<String> = listOf(address),
+    val names: List<String> = emptyList()      // display names of a group's members
 ) {
-    val title: String get() = name ?: address
+    val isGroup get() = recipients.size > 1
+    val title: String get() = if (isGroup) names.joinToString(", ") else name ?: address
 }
 
-data class Msg(val id: Long, val body: String, val date: Long, val type: Int) {
+/** One message (SMS or MMS). For MMS, [parts] holds images/files and [from] the sender in group chats. */
+data class Msg(val id: Long, val body: String, val date: Long, val type: Int,
+               val isMms: Boolean = false, val parts: List<MmsPart> = emptyList(), val from: String? = null) {
+    val key get() = (if (isMms) "m" else "s") + id
     val incoming get() = type == Telephony.Sms.MESSAGE_TYPE_INBOX
     val failed get() = type == Telephony.Sms.MESSAGE_TYPE_FAILED
     val pending get() = type == Telephony.Sms.MESSAGE_TYPE_OUTBOX || type == Telephony.Sms.MESSAGE_TYPE_QUEUED
@@ -86,6 +92,9 @@ object SmsRepo {
 
     fun clearNameCache() { contactsAt = 0L }
 
+    private fun contactNameCached(address: String): String? =
+        if (Classifier.isAlphaSender(address)) null else contacts[key(address)]
+
     fun searchContacts(ctx: Context, q: String): List<Contact> {
         if (q.isBlank() || !has(ctx, Manifest.permission.READ_CONTACTS)) return emptyList()
         val out = ArrayList<Contact>()
@@ -121,8 +130,10 @@ object SmsRepo {
                 val o = a.getJSONObject(i)
                 val addr = o.getString("a"); val name = o.optString("n").ifEmpty { null }
                 val inBody = if (o.has("ib")) o.getString("ib") else null; val out = o.optBoolean("o")
+                val rec = o.optString("r").split(";").filter { it.isNotBlank() }.ifEmpty { listOf(addr) }
                 ThreadInfo(o.getLong("id"), addr, name, o.optString("s"), o.getLong("d"), o.optInt("t"), o.optInt("u"),
-                    inBody, o.optLong("id2"), out, Classifier.classify(addr, inBody, name != null, out))
+                    inBody, o.optLong("id2"), out, Classifier.classify(addr, inBody, name != null, out),
+                    rec, rec.map { contactNameCached(it) ?: it })
             }.also { cached = it }
         } catch (_: Exception) { emptyList() }
     }
@@ -135,6 +146,7 @@ object SmsRepo {
                 val o = org.json.JSONObject().put("id", t.id).put("a", t.address).put("s", t.snippet.take(200)).put("d", t.date)
                     .put("t", t.lastType).put("u", t.unread).put("id2", t.lastIncomingDate).put("o", t.hasOutgoing)
                 if (t.name != null) o.put("n", t.name)
+                if (t.isGroup) o.put("r", t.recipients.joinToString(";"))
                 if (t.lastIncomingBody != null) o.put("ib", t.lastIncomingBody.take(600))
                 a.put(o)
             }
@@ -167,13 +179,68 @@ object SmsRepo {
                 }
             }
         } catch (_: Exception) { }
-        val result = map.values.map { b ->
+        // ---- MMS: newest per conversation, unread counts ----
+        class M(val id: Long, val date: Long, val box: Int) { var unread = 0 }
+        val mms = HashMap<Long, M>()
+        try {
+            ctx.contentResolver.query(Telephony.Mms.CONTENT_URI,
+                arrayOf(Telephony.Mms._ID, Telephony.Mms.THREAD_ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX, Telephony.Mms.READ),
+                Telephony.Mms.MESSAGE_BOX + "!=" + Telephony.Mms.MESSAGE_BOX_DRAFTS, null, Telephony.Mms.DATE + " DESC")?.use { c ->
+                while (c.moveToNext()) {
+                    val tid = c.getLong(1)
+                    var m = mms[tid]
+                    if (m == null) { m = M(c.getLong(0), c.getLong(2) * 1000, c.getInt(3)); mms[tid] = m }
+                    if (c.getInt(3) == Telephony.Mms.MESSAGE_BOX_INBOX && c.getInt(4) == 0) m.unread++
+                }
+            }
+        } catch (_: Exception) { }
+        val recipients = if (mms.isEmpty()) emptyMap() else threadRecipients(ctx)
+        for ((tid, m) in mms) {
+            val b = map[tid]
+            val rec = recipients[tid] ?: emptyList()
+            if (b == null || m.date > b.date) {
+                val (text, parts) = Mms.parts(ctx, m.id)
+                val snip = listOfNotNull(
+                    if (parts.any { it.isImage }) "📷 תמונה" else if (parts.any { it.isVideo }) "🎬 סרטון" else if (parts.isNotEmpty()) "📎 קובץ" else null,
+                    text.ifBlank { null }).joinToString(" ")
+                val type = if (m.box == Telephony.Mms.MESSAGE_BOX_INBOX) Telephony.Sms.MESSAGE_TYPE_INBOX else Telephony.Sms.MESSAGE_TYPE_SENT
+                val nb = B(tid, b?.address ?: rec.firstOrNull() ?: "", snip.ifBlank { "MMS" }, m.date, type)
+                if (b != null) { nb.unread = b.unread; nb.inBody = b.inBody; nb.inDate = b.inDate; nb.out = b.out }
+                if (type == Telephony.Sms.MESSAGE_TYPE_INBOX) { if (nb.inBody == null || m.date > nb.inDate) { nb.inBody = text; nb.inDate = m.date } }
+                else nb.out = true
+                map[tid] = nb
+            }
+            map[tid]!!.unread += m.unread
+        }
+        val result = map.values.sortedByDescending { it.date }.map { b ->
+            val rec = recipients[b.id]?.takeIf { it.size > 1 } ?: listOf(b.address)
             val name = contactName(ctx, b.address)
             ThreadInfo(b.id, b.address, name, b.snippet, b.date, b.type, b.unread, b.inBody, b.inDate, b.out,
-                Classifier.classify(b.address, b.inBody, name != null, b.out))
+                if (rec.size > 1) Category.PERSONAL else Classifier.classify(b.address, b.inBody, name != null, b.out),
+                rec, rec.map { contactName(ctx, it) ?: it })
         }
         saveCache(ctx, result)
         return result
+    }
+
+    /** thread id -> member addresses, from the system's conversation table (needed for MMS/group chats) */
+    fun threadRecipients(ctx: Context): Map<Long, List<String>> {
+        val canon = HashMap<String, String>()
+        try {
+            ctx.contentResolver.query(Uri.parse("content://mms-sms/canonical-addresses"), arrayOf("_id", "address"), null, null, null)?.use { c ->
+                while (c.moveToNext()) canon[c.getLong(0).toString()] = c.getString(1) ?: ""
+            }
+        } catch (_: Exception) { }
+        val out = HashMap<Long, List<String>>()
+        try {
+            ctx.contentResolver.query(Uri.parse("content://mms-sms/conversations?simple=true"), arrayOf("_id", "recipient_ids"), null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val ids = (c.getString(1) ?: "").split(" ").filter { it.isNotBlank() }
+                    out[c.getLong(0)] = ids.mapNotNull { canon[it] }.filter { it.isNotBlank() }
+                }
+            }
+        } catch (_: Exception) { }
+        return out
     }
 
     fun loadMessages(ctx: Context, threadId: Long, limit: Int = 800): List<Msg> {
@@ -186,8 +253,27 @@ object SmsRepo {
                 Telephony.Sms.DATE + " DESC LIMIT " + limit
             )?.use { c -> while (c.moveToNext()) out.add(Msg(c.getLong(0), c.getString(1) ?: "", c.getLong(2), c.getInt(3))) }
         } catch (_: Exception) { }
-        out.reverse()
-        return out
+        try {
+            ctx.contentResolver.query(Telephony.Mms.CONTENT_URI,
+                arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX),
+                Telephony.Mms.THREAD_ID + "=? AND " + Telephony.Mms.MESSAGE_BOX + "!=" + Telephony.Mms.MESSAGE_BOX_DRAFTS,
+                arrayOf(threadId.toString()), Telephony.Mms.DATE + " DESC LIMIT 200")?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0); val box = c.getInt(2)
+                    val (text, parts) = Mms.parts(ctx, id)
+                    val type = when (box) {
+                        Telephony.Mms.MESSAGE_BOX_INBOX -> Telephony.Sms.MESSAGE_TYPE_INBOX
+                        Telephony.Mms.MESSAGE_BOX_OUTBOX -> Telephony.Sms.MESSAGE_TYPE_OUTBOX
+                        Telephony.Mms.MESSAGE_BOX_FAILED -> Telephony.Sms.MESSAGE_TYPE_FAILED
+                        else -> Telephony.Sms.MESSAGE_TYPE_SENT
+                    }
+                    val from = if (type == Telephony.Sms.MESSAGE_TYPE_INBOX) Mms.sender(ctx, id) else null
+                    out.add(Msg(id, text, c.getLong(1) * 1000, type, true, parts, from))
+                }
+            }
+        } catch (_: Exception) { }
+        out.sortBy { it.date }
+        return if (out.size > limit) out.subList(out.size - limit, out.size).toList() else out
     }
 
     fun markRead(ctx: Context, threadId: Long) {
@@ -197,6 +283,11 @@ object SmsRepo {
             ctx.contentResolver.update(Telephony.Sms.CONTENT_URI, v,
                 Telephony.Sms.THREAD_ID + "=? AND " + Telephony.Sms.READ + "=0", arrayOf(threadId.toString()))
         } catch (_: Exception) { }
+        try {
+            val v = ContentValues().apply { put(Telephony.Mms.READ, 1); put(Telephony.Mms.SEEN, 1) }
+            ctx.contentResolver.update(Telephony.Mms.CONTENT_URI, v,
+                Telephony.Mms.THREAD_ID + "=? AND " + Telephony.Mms.READ + "=0", arrayOf(threadId.toString()))
+        } catch (_: Exception) { }
         Notif.cancel(ctx, threadId)
     }
 
@@ -205,15 +296,22 @@ object SmsRepo {
         try {
             val v = ContentValues().apply { put(Telephony.Sms.READ, 1); put(Telephony.Sms.SEEN, 1) }
             ctx.contentResolver.update(Telephony.Sms.CONTENT_URI, v, Telephony.Sms.READ + "=0", null)
+            val m = ContentValues().apply { put(Telephony.Mms.READ, 1); put(Telephony.Mms.SEEN, 1) }
+            ctx.contentResolver.update(Telephony.Mms.CONTENT_URI, m, Telephony.Mms.READ + "=0", null)
         } catch (_: Exception) { }
     }
 
     fun deleteThread(ctx: Context, threadId: Long): Boolean = try {
-        ctx.contentResolver.delete(Telephony.Sms.CONTENT_URI, Telephony.Sms.THREAD_ID + "=?", arrayOf(threadId.toString())) > 0
-    } catch (_: Exception) { false }
+        // removes both SMS and MMS of the conversation
+        ctx.contentResolver.delete(Uri.parse("content://mms-sms/conversations/$threadId"), null, null) > 0
+    } catch (_: Exception) {
+        try { ctx.contentResolver.delete(Telephony.Sms.CONTENT_URI, Telephony.Sms.THREAD_ID + "=?", arrayOf(threadId.toString())) > 0 }
+        catch (_: Exception) { false }
+    }
 
-    fun deleteMessage(ctx: Context, id: Long): Boolean = try {
-        ctx.contentResolver.delete(Uri.withAppendedPath(Telephony.Sms.CONTENT_URI, id.toString()), null, null) > 0
+    fun deleteMessage(ctx: Context, m: Msg): Boolean = try {
+        val base = if (m.isMms) Telephony.Mms.CONTENT_URI else Telephony.Sms.CONTENT_URI
+        ctx.contentResolver.delete(Uri.withAppendedPath(base, m.id.toString()), null, null) > 0
     } catch (_: Exception) { false }
 
     fun threadIdFor(ctx: Context, address: String): Long =

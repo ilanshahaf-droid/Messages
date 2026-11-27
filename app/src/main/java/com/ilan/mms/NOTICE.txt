@@ -1,0 +1,2 @@
+The com.ilan.mms.pdu classes are the AOSP MMS PDU parser/composer (Apache License 2.0),
+taken from the android-smsmms library (FossifyOrg/android-smsmms) and moved to this package.

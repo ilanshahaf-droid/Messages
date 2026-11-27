@@ -87,6 +87,15 @@ object Notif {
         try { NotificationManagerCompat.from(ctx).notify(req, b.build()) } catch (_: SecurityException) { }
     }
 
+    @SuppressLint("MissingPermission")
+    fun simple(ctx: Context, title: String, text: String) {
+        ensure(ctx)
+        val b = NotificationCompat.Builder(ctx, CH_MAIN).setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(title).setContentText(text).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(ctx, 7, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+        try { NotificationManagerCompat.from(ctx).notify((System.currentTimeMillis() % 100000).toInt(), b.build()) } catch (_: SecurityException) { }
+    }
+
     fun cancel(ctx: Context, threadId: Long) {
         try { NotificationManagerCompat.from(ctx).cancel(nid(threadId)) } catch (_: Exception) { }
     }
@@ -117,20 +126,6 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         }
         Notif.show(ctx, tid, address, name ?: address, body, cat, code, copied)
         Store.bump()
-    }
-}
-
-/** MMS notification push — full MMS support is planned for a later stage. */
-class MmsReceiver : BroadcastReceiver() {
-    @SuppressLint("MissingPermission")
-    override fun onReceive(ctx: Context, intent: Intent) {
-        Notif.ensure(ctx)
-        val b = NotificationCompat.Builder(ctx, Notif.CH_MAIN)
-            .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("התקבלה הודעת MMS")
-            .setContentText("הודעות תמונה/קבוצה עדיין לא נתמכות באפליקציה")
-            .setAutoCancel(true)
-        try { NotificationManagerCompat.from(ctx).notify(999, b.build()) } catch (_: SecurityException) { }
     }
 }
 

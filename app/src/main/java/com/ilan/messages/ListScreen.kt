@@ -248,6 +248,7 @@ fun Avatar(t: ThreadInfo, size: Int) {
     }
     Box(Modifier.size(size.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
         val label = when {
+            t.isGroup -> "👥"
             t.category == Category.CODE -> "🔑"
             t.name != null -> t.name.trim().take(1)
             Classifier.isAlphaSender(t.address) -> t.address.trim().take(1).uppercase()
