@@ -47,6 +47,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -106,7 +109,6 @@ fun ListScreen(
 ) {
     val ctx = LocalContext.current
     var tab by rememberSaveable { mutableStateOf("all") }
-    var searching by rememberSaveable { mutableStateOf(false) }
     var q by rememberSaveable { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<ThreadInfo?>(null) }
     var newFolder by remember { mutableStateOf(false) }
@@ -117,15 +119,8 @@ fun ListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    if (searching) OutlinedTextField(q, { q = it }, placeholder = { Text("חיפוש בשיחות") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp), shape = RoundedCornerShape(24.dp))
-                    else Text("הודעות", fontWeight = FontWeight.Bold, fontSize = 24.sp)
-                },
+                title = { Text("הודעות", fontWeight = FontWeight.Bold, fontSize = 26.sp, color = MaterialTheme.colorScheme.primary) },
                 actions = {
-                    IconButton(onClick = { searching = !searching; if (!searching) q = "" }) {
-                        Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search, "חיפוש")
-                    }
                     IconButton(onClick = { topMenu = true }) { Icon(Icons.Filled.MoreVert, "תפריט") }
                     DropdownMenu(topMenu, { topMenu = false }) {
                         DropdownMenuItem(text = { Text("סמן הכול כנקרא") }, onClick = { topMenu = false; SmsRepo.markAllRead(ctx); Store.bump() })
@@ -133,36 +128,52 @@ fun ListScreen(
                         DropdownMenuItem(text = { Text("הגדרות ועיצוב") }, leadingIcon = { Icon(Icons.Filled.Settings, null) },
                             onClick = { topMenu = false; onSettings() })
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = onNew, icon = { Icon(Icons.Filled.Edit, null) }, text = { Text("הודעה חדשה") },
-                containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White)
+            FloatingActionButton(onClick = onNew, shape = RoundedCornerShape(16.dp),
+                containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
+                Icon(Icons.Filled.Edit, "הודעה חדשה")
+            }
         }
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            if (!isDefault) {
-                Card(Modifier.fillMaxWidth().padding(12.dp, 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+        LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+            item {
+                // WhatsApp-style search pill
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                        if (q.isEmpty()) Text("חיפוש...", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 17.sp)
+                        androidx.compose.foundation.text.BasicTextField(q, { q = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary))
+                    }
+                    if (q.isNotEmpty()) IconButton(onClick = { q = "" }, Modifier.size(32.dp)) { Icon(Icons.Filled.Close, "נקה") }
+                }
+            }
+            if (!isDefault) item {
+                Card(Modifier.fillMaxWidth().padding(12.dp, 6.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                     Column(Modifier.padding(14.dp)) {
                         Text("האפליקציה עדיין לא מוגדרת כאפליקציית ההודעות הראשית", fontWeight = FontWeight.SemiBold)
-                        Text("כדי לקבל, לשלוח ולסמן הודעות צריך להגדיר אותה כברירת מחדל.", fontSize = 13.sp)
                         Spacer(Modifier.height(8.dp))
                         Button(onClick = onRequestDefault) { Text("הגדר כברירת מחדל") }
                     }
                 }
             }
-            CodeBanner()
-            TabsRow(threads, tab, onTab = { tab = it }, onAddFolder = { newFolder = true })
-            if (loaded && shown.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            item { CodeBanner() }
+            item { TabsRow(threads, tab, onTab = { tab = it }, onAddFolder = { newFolder = true }) }
+            if (loaded && shown.isEmpty()) item {
+                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
                     Text(if (q.isNotBlank()) "לא נמצאו שיחות" else "אין כאן שיחות", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-                items(shown, key = { it.id }) { t ->
-                    ThreadRow(t, s, onClick = { onOpen(shown.map { it.id }, shown.indexOf(t)) }, onLong = { menuFor = t })
-                }
+            items(shown, key = { it.id }) { t ->
+                ThreadRow(t, s, onClick = { onOpen(shown.map { it.id }, shown.indexOf(t)) }, onLong = { menuFor = t })
             }
         }
     }
@@ -177,18 +188,18 @@ fun CodeBanner() {
     Store.version // recompose on new messages
     val lc = Store.lastCode() ?: return
     if (System.currentTimeMillis() - lc.second > 15 * 60_000) return
-    Card(Modifier.fillMaxWidth().padding(12.dp, 4.dp), shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary)) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("🔑", fontSize = 20.sp)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text("קוד אחרון · " + fmtTime(lc.second), color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-                Text(lc.first, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-            }
-            Surface(shape = RoundedCornerShape(20.dp), color = Color.White, modifier = Modifier.clickable { Clip.copy(ctx, lc.first) }) {
-                Text("העתק", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 8.dp))
-            }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(14.dp))
+        .background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("🔑", fontSize = 20.sp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("הקוד הועתק ללוח · " + fmtTime(lc.second), color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 12.sp)
+            Text(lc.first, color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+        }
+        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable { Clip.copy(ctx, lc.first) }) {
+            Text("העתק שוב", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 8.dp))
         }
     }
 }
@@ -196,35 +207,33 @@ fun CodeBanner() {
 @Composable
 fun TabsRow(threads: List<ThreadInfo>, tab: String, onTab: (String) -> Unit, onAddFolder: () -> Unit) {
     data class T(val key: String, val label: String, val count: Int)
+    val chat = LocalChat.current
     val tabs = buildList {
-        add(T("all", "הכל", threads.count { it.category != Category.SPAM && it.unread > 0 }))
-        add(T("unread", "לא נקראו", 0))
-        Category.entries.forEach { c -> add(T("cat:" + c.name, c.emoji + " " + c.label, threads.count { it.category == c && it.unread > 0 })) }
-        Store.folders.forEach { f -> add(T("f:" + f.id, f.emoji + " " + f.name, threads.count { f.id in Store.foldersOf(it.id) })) }
+        add(T("all", "הכל", 0))
+        add(T("unread", "לא נקראו", threads.count { it.category != Category.SPAM && it.unread > 0 }))
+        Category.entries.forEach { c -> add(T("cat:" + c.name, c.label, threads.count { it.category == c && it.unread > 0 })) }
+        Store.folders.forEach { f -> add(T("f:" + f.id, f.emoji + " " + f.name, 0)) }
     }
-    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(tabs, key = { it.key }) { t ->
             val sel = t.key == tab
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable { onTab(t.key) }
-            ) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(t.label, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface, fontSize = 14.sp,
-                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
-                    if (t.count > 0) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(t.count.toString(), fontSize = 12.sp, color = if (sel) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold)
-                    }
+            Row(Modifier.clip(RoundedCornerShape(20.dp))
+                .background(if (sel) chat.chipSelected else MaterialTheme.colorScheme.surface)
+                .border(1.dp, if (sel) chat.chipSelected else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                .clickable { onTab(t.key) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(t.label, color = if (sel) chat.onChipSelected else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp,
+                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                if (t.count > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(t.count.toString(), fontSize = 13.sp, color = if (sel) chat.onChipSelected else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
             }
         }
         item {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.clip(CircleShape).clickable { onAddFolder() }) {
-                Icon(Icons.Filled.Add, "תיקייה חדשה", Modifier.padding(8.dp).size(20.dp))
+            Box(Modifier.clip(CircleShape).border(1.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f), CircleShape)
+                .clickable { onAddFolder() }.padding(7.dp)) {
+                Icon(Icons.Filled.Add, "תיקייה חדשה", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -252,36 +261,38 @@ fun Avatar(t: ThreadInfo, size: Int) {
 @Composable
 fun ThreadRow(t: ThreadInfo, s: Settings, onClick: () -> Unit, onLong: () -> Unit) {
     val unread = t.unread > 0
-    val vPad = if (s.compactList) 8.dp else 12.dp
+    val vPad = if (s.compactList) 7.dp else 11.dp
     Row(
         Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 16.dp, vertical = vPad),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (s.showAvatars) { Avatar(t, if (s.compactList) 40 else 50); Spacer(Modifier.width(12.dp)) }
+        if (s.showAvatars) { Avatar(t, if (s.compactList) 44 else 54); Spacer(Modifier.width(14.dp)) }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(t.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium)
-                Store.foldersOf(t.id).mapNotNull { id -> Store.folders.find { it.id == id }?.emoji }.forEach { Text(it, fontSize = 13.sp) }
-                Spacer(Modifier.width(6.dp))
+                Text(t.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp,
+                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal, color = MaterialTheme.colorScheme.onSurface)
+                Store.foldersOf(t.id).mapNotNull { id -> Store.folders.find { it.id == id }?.emoji }.forEach { Text(" $it", fontSize = 14.sp) }
+                Spacer(Modifier.width(8.dp))
                 Text(fmtTime(t.date), fontSize = 12.sp,
                     color = if (unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal)
+                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal)
             }
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (s.showCategoryChips && t.category != Category.PERSONAL) {
-                    Text(t.category.label, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
-                    Spacer(Modifier.width(6.dp))
+                if (t.lastType != android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX) {
+                    Text("✓ ", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                val prefix = if (t.lastType != android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX) "את/ה: " else ""
-                Text(prefix + t.snippet.replace('\n', ' '), Modifier.weight(1f), maxLines = if (s.compactList) 1 else 2, overflow = TextOverflow.Ellipsis,
-                    fontSize = 14.sp, color = if (unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t.snippet.replace('\n', ' '), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (s.showCategoryChips && t.category != Category.PERSONAL) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(t.category.label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                }
                 if (unread) {
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-                        Text(if (t.unread > 99) "99" else t.unread.toString(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(if (t.unread > 99) "99" else t.unread.toString(), color = MaterialTheme.colorScheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -53,8 +54,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val accentChoices = listOf(0xFF3D63FFL, 0xFF00A884L, 0xFF8E5CF7L, 0xFFE8614DL, 0xFFD6487EL, 0xFFF2A31BL, 0xFF1E9BD7L, 0xFF37474FL)
-val bgChoices = listOf(0L, 0xFFFFFFFFL, 0xFFF1EDE4L, 0xFFE8F1FBL, 0xFFEAF5EBL, 0xFFF6ECF6L, 0xFF1B1F27L, 0xFF0B141AL)
+val accentChoices = listOf(0xFF1DAA61L, 0xFF3D63FFL, 0xFF00A884L, 0xFF8E5CF7L, 0xFFE8614DL, 0xFFD6487EL, 0xFFF2A31BL, 0xFF1E9BD7L)
+val bgChoices = listOf(0L, 0xFFFFFFFFL, 0xFFDCF8C6L, 0xFFE8F1FBL, 0xFFEAF5EBL, 0xFFF6ECF6L, 0xFF1B1F27L, 0xFF0B141AL)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,13 +86,14 @@ fun SettingsScreen(isDefault: Boolean, onRequestDefault: () -> Unit, onBack: () 
                 Label("צבע ראשי")
                 ColorRow(accentChoices, s.accent) { up(s.copy(accent = it)) }
                 Label("צבע הבועות שלי")
-                ColorRow(listOf(0L) + accentChoices, s.myBubble, zeroLabel = "כמו הצבע הראשי") { up(s.copy(myBubble = it)) }
+                ColorRow(listOf(0L, 0xFFD9FDD3L, 0xFFE3ECFFL, 0xFFFFF3C4L, 0xFFF3E5FFL) + accentChoices.take(3), s.myBubble, zeroLabel = "גוון בהיר של הצבע הראשי (כמו וואטסאפ)") { up(s.copy(myBubble = it)) }
                 Label("רקע השיחה")
-                ColorRow(bgChoices, s.chatBg, zeroLabel = "רגיל") { up(s.copy(chatBg = it)) }
+                ColorRow(bgChoices, s.chatBg, zeroLabel = "רקע וואטסאפ") { up(s.copy(chatBg = it)) }
+                Toggle("רקע מעוטר (דוגמה עדינה כמו בוואטסאפ)", s.pattern) { up(s.copy(pattern = it)) }
                 Label("גודל טקסט: " + (s.fontScale * 100).toInt() + "%")
                 Slider(s.fontScale, { up(s.copy(fontScale = (Math.round(it * 20) / 20f))) }, valueRange = 0.85f..1.45f)
                 Label("עיגול פינות הבועות: " + s.bubbleRadius)
-                Slider(s.bubbleRadius.toFloat(), { up(s.copy(bubbleRadius = it.toInt())) }, valueRange = 4f..26f)
+                Slider(s.bubbleRadius.toFloat(), { up(s.copy(bubbleRadius = it.toInt())) }, valueRange = 2f..24f)
                 PreviewBubbles(s)
             }
 
@@ -171,7 +173,7 @@ fun Choice(label: String, sel: Boolean, onClick: () -> Unit) {
 
 @Composable
 fun ColorRow(colors: List<Long>, sel: Long, zeroLabel: String? = null, onPick: (Long) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         colors.forEach { c ->
             val isSel = c == sel
             Box(Modifier.size(32.dp).clip(CircleShape)
@@ -196,8 +198,9 @@ fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
 @Composable
 fun PreviewBubbles(s: Settings) {
     Label("תצוגה מקדימה")
-    val bg = if (s.chatBg != 0L) Color(s.chatBg) else MaterialTheme.colorScheme.background
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val chat = LocalChat.current
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(chat.wallpaper)
+        .then(if (s.pattern) Modifier.doodles(chat.doodle) else Modifier).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Bubble(Msg(-1, "היי, מתי נפגשים מחר?", System.currentTimeMillis() - 60_000, android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX), s) {}
         Bubble(Msg(-2, "בעשר בבוקר מתאים לי 👍", System.currentTimeMillis(), android.provider.Telephony.Sms.MESSAGE_TYPE_SENT), s) {}
     }

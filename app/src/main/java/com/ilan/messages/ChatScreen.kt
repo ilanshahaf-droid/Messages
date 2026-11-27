@@ -45,6 +45,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,7 +107,8 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
                         try { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + cur.address))) } catch (_: Exception) { }
                     }) { Icon(Icons.Filled.Call, "חיוג") }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "אפשרויות") }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
         }
     ) { pad ->
@@ -159,36 +163,42 @@ fun ConversationPage(threadId: Long, address: String?, isDefault: Boolean) {
     }
     LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.scrollToItem(0) }
 
-    val bg = if (s.chatBg != 0L) Color(s.chatBg) else MaterialTheme.colorScheme.background
-    Column(Modifier.fillMaxSize().background(bg)) {
+    val chat = LocalChat.current
+    Column(Modifier.fillMaxSize().background(chat.wallpaper).then(if (s.pattern) Modifier.doodles(chat.doodle) else Modifier)) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val rev = msgs.asReversed()
             items(rev.size, key = { rev[it].id }) { i ->
                 val m = rev[i]
                 val older = rev.getOrNull(i + 1)
                 val showDay = older == null || !sameDay(older.date, m.date)
-                Column {
+                // tail only on the first bubble of a run from the same side
+                val tail = showDay || older == null || older.incoming != m.incoming
+                Column(Modifier.padding(top = if (tail && !showDay) 6.dp else 0.dp)) {
                     if (showDay) DayChip(m.date)
-                    Bubble(m, s, onLong = { msgMenu = m })
+                    Bubble(m, s, tail = tail, onLong = { msgMenu = m })
                 }
             }
         }
-        // input
-        Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding().imePadding()
-            .padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
-            OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(if (isDefault) "הודעה" else "הגדר כברירת מחדל כדי לשלוח") },
-                maxLines = 6, shape = RoundedCornerShape(24.dp), enabled = isDefault,
-                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent))
+        // WhatsApp-style input: white pill + round green button, floating over the wallpaper
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+            .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(26.dp)).background(chat.theirs)
+                .padding(horizontal = 18.dp, vertical = 14.dp)) {
+                if (text.isEmpty()) Text(if (isDefault) "הודעה" else "הגדר כברירת מחדל כדי לשלוח", color = chat.meta, fontSize = 17.sp)
+                androidx.compose.foundation.text.BasicTextField(text, { text = it }, enabled = isDefault, maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, color = chat.onTheirs),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary))
+            }
             Spacer(Modifier.width(6.dp))
             val can = text.isNotBlank() && addr != null && isDefault
-            Box(Modifier.size(52.dp).clip(CircleShape).background(if (can) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+            Box(Modifier.size(50.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = if (can) 1f else 0.55f))
                 .clickable(enabled = can) {
                     val t = text; text = ""
                     SmsRepo.send(ctx, addr!!, t)
                 }, contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Filled.Send, "שלח", tint = if (can) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.AutoMirrored.Filled.Send, "שלח", tint = MaterialTheme.colorScheme.onPrimary)
             }
         }
     }
@@ -223,46 +233,77 @@ fun sameDay(a: Long, b: Long): Boolean {
 
 @Composable
 fun DayChip(t: Long) {
+    val chat = LocalChat.current
     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         val label = if (sameDay(t, System.currentTimeMillis())) "היום"
         else if (sameDay(t, System.currentTimeMillis() - 86_400_000)) "אתמול"
         else SimpleDateFormat("EEEE, d בMMMM yyyy", Locale("iw")).format(Date(t))
-        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 3.dp))
+        Text(label, fontSize = 12.5.sp, color = chat.meta,
+            modifier = Modifier.shadow(1.dp, RoundedCornerShape(8.dp)).background(chat.theirs, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 5.dp))
+    }
+}
+
+/** Faint WhatsApp-like doodle wallpaper drawn in code (no image files). */
+fun Modifier.doodles(c: Color): Modifier = this.drawBehind {
+    val step = 46.dp.toPx(); val r = 5.dp.toPx(); val sw = 1.4.dp.toPx()
+    var row = 0; var y = step / 2
+    while (y < size.height + step) {
+        var x = if (row % 2 == 0) step / 2 else step
+        var k = row
+        while (x < size.width + step) {
+            when (k % 5) {
+                0 -> drawCircle(c, r, androidx.compose.ui.geometry.Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+                1 -> drawRoundRect(c, androidx.compose.ui.geometry.Offset(x - r, y - r * 0.7f), androidx.compose.ui.geometry.Size(r * 2, r * 1.4f),
+                    androidx.compose.ui.geometry.CornerRadius(r / 2), style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+                2 -> { drawLine(c, androidx.compose.ui.geometry.Offset(x - r, y), androidx.compose.ui.geometry.Offset(x + r, y), sw)
+                       drawLine(c, androidx.compose.ui.geometry.Offset(x, y - r), androidx.compose.ui.geometry.Offset(x, y + r), sw) }
+                3 -> drawCircle(c, r / 3, androidx.compose.ui.geometry.Offset(x, y))
+                else -> drawArc(c, 200f, 140f, false, androidx.compose.ui.geometry.Offset(x - r, y - r), androidx.compose.ui.geometry.Size(r * 2, r * 2),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+            }
+            x += step; k += 2
+        }
+        y += step * 0.8f; row++
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Bubble(m: Msg, s: Settings, onLong: () -> Unit) {
+fun Bubble(m: Msg, s: Settings, tail: Boolean = true, onLong: () -> Unit) {
     val ctx = LocalContext.current
+    val chat = LocalChat.current
     val mine = !m.incoming
     val r = s.bubbleRadius.dp
-    val shape = if (mine) RoundedCornerShape(topStart = r, topEnd = r, bottomStart = r, bottomEnd = 4.dp)
-    else RoundedCornerShape(topStart = r, topEnd = r, bottomStart = 4.dp, bottomEnd = r)
-    val myColor = if (s.myBubble != 0L) Color(s.myBubble) else MaterialTheme.colorScheme.primary
-    val color = if (mine) (if (m.failed) Color(0xFFD03B32) else myColor) else MaterialTheme.colorScheme.surfaceVariant
-    val fg = if (mine) Color.White else MaterialTheme.colorScheme.onSurface
+    val t = if (tail) 0.dp else r
+    // RTL: incoming on the right (start), mine on the left (end); tail at the top corner on the outer side
+    val shape = if (mine) RoundedCornerShape(topStart = r, topEnd = t, bottomStart = r, bottomEnd = r)
+    else RoundedCornerShape(topStart = t, topEnd = r, bottomStart = r, bottomEnd = r)
+    val color = if (mine) (if (m.failed) Color(0xFFFFD9D6) else chat.mine) else chat.theirs
+    val fg = if (mine) (if (m.failed) Color(0xFF5A1A14) else chat.onMine) else chat.onTheirs
     val code = if (m.incoming) Otp.find(m.body) else null
-    // mine on the end side (left in Hebrew), incoming on the start side (right), as in mirrored RTL chat apps
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-        Column(Modifier.widthIn(max = 310.dp).clip(shape).background(color).combinedClickable(onClick = {}, onLongClick = onLong)
-            .padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(Modifier.widthIn(min = 80.dp, max = 300.dp).shadow(0.6.dp, shape).clip(shape).background(color)
+            .combinedClickable(onClick = {}, onLongClick = onLong)
+            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 4.dp)) {
             Text(m.body, color = fg, fontSize = 16.sp, lineHeight = 22.sp)
             if (code != null) {
                 Spacer(Modifier.height(6.dp))
-                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { Clip.copy(ctx, code) }) {
-                    Text("📋  העתק $code", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(12.dp, 6.dp))
+                Row(Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primary)
+                    .clickable { Clip.copy(ctx, code) }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("📋  העתק $code", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                 }
             }
-            Text(
-                buildString {
-                    append(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(m.date)))
-                    if (mine) append(when { m.failed -> " · נכשל"; m.pending -> " · נשלח…"; else -> " ✓" })
-                },
-                color = fg.copy(alpha = 0.7f), fontSize = 11.sp, modifier = Modifier.align(Alignment.End).padding(top = 2.dp)
-            )
+            Row(Modifier.align(Alignment.End).padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(m.date)), color = chat.meta, fontSize = 11.sp)
+                if (mine) {
+                    Spacer(Modifier.width(3.dp))
+                    when {
+                        m.failed -> Text("!", color = Color(0xFFD03B32), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        m.pending -> Text("🕓", fontSize = 10.sp)
+                        else -> Text("✓", color = Color(0xFF53BDEB), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
     }
 }

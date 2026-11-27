@@ -20,9 +20,9 @@ data class Folder(val id: String, val name: String, val emoji: String)
 
 data class Settings(
     val themeMode: Int = 0,            // 0 system, 1 light, 2 dark
-    val accent: Long = 0xFF3D63FFL,
+    val accent: Long = 0xFF1DAA61L,      // WhatsApp green
     val fontScale: Float = 1f,
-    val bubbleRadius: Int = 18,
+    val bubbleRadius: Int = 10,
     val chatBg: Long = 0L,             // 0 = theme default
     val compactList: Boolean = false,
     val showAvatars: Boolean = true,
@@ -31,7 +31,8 @@ data class Settings(
     val notifyPromo: Boolean = false,  // promotional messages arrive silently by default
     val notifySpam: Boolean = false,
     val swipeHint: Boolean = true,
-    val myBubble: Long = 0L            // 0 = accent colour
+    val myBubble: Long = 0L,           // 0 = light tint of the accent colour (WhatsApp style)
+    val pattern: Boolean = true        // doodle wallpaper in conversations
 )
 
 /** App-wide state (folders, category overrides, design settings), persisted in SharedPreferences. */
@@ -86,8 +87,12 @@ object Store {
                 notifyPromo = o.optBoolean("notifyPromo", d.notifyPromo),
                 notifySpam = o.optBoolean("notifySpam", d.notifySpam),
                 swipeHint = o.optBoolean("swipeHint", d.swipeHint),
-                myBubble = o.optLong("myBubble", d.myBubble)
-            )
+                myBubble = o.optLong("myBubble", d.myBubble),
+                pattern = o.optBoolean("pattern", d.pattern)
+            ).let { st ->
+                // v1.2: switch from the old blue look to the WhatsApp look once
+                if (o.optInt("uiVer", 1) < 2) st.copy(accent = d.accent, myBubble = 0L, chatBg = 0L, bubbleRadius = d.bubbleRadius) else st
+            }
         } ?: Settings()
     }
 
@@ -106,7 +111,7 @@ object Store {
             .put("bubbleRadius", s.bubbleRadius).put("chatBg", s.chatBg).put("compactList", s.compactList)
             .put("showAvatars", s.showAvatars).put("showCategoryChips", s.showCategoryChips)
             .put("autoCopyCodes", s.autoCopyCodes).put("notifyPromo", s.notifyPromo).put("notifySpam", s.notifySpam)
-            .put("swipeHint", s.swipeHint).put("myBubble", s.myBubble).toString()).apply()
+            .put("swipeHint", s.swipeHint).put("myBubble", s.myBubble).put("pattern", s.pattern).put("uiVer", 2).toString()).apply()
     }
 
     fun addFolder(name: String, emoji: String) {

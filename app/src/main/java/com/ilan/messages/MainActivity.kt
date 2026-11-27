@@ -124,24 +124,56 @@ class MainActivity : ComponentActivity() {
     private fun Uri_decode(s: String) = try { java.net.URLDecoder.decode(s, "UTF-8") } catch (_: Exception) { s }
 }
 
+/** WhatsApp-like palette */
+data class ChatColors(
+    val wallpaper: Color, val doodle: Color, val mine: Color, val onMine: Color,
+    val theirs: Color, val onTheirs: Color, val meta: Color, val chip: Color, val chipSelected: Color, val onChipSelected: Color,
+    val divider: Color
+)
+
+val LocalChat = androidx.compose.runtime.staticCompositionLocalOf {
+    ChatColors(Color(0xFFEFEAE2), Color(0x14000000), Color(0xFFD9FDD3), Color(0xFF111B21), Color.White, Color(0xFF111B21),
+        Color(0xFF667781), Color.White, Color(0xFFD8FDD2), Color(0xFF15603E), Color(0xFFE9EDEF))
+}
+
+fun lerpColor(a: Color, b: Color, t: Float) = Color(
+    a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t, 1f)
+
+fun isDarkColor(c: Color) = (0.299 * c.red + 0.587 * c.green + 0.114 * c.blue) < 0.55
+
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
     val s = Store.settings
     val dark = when (s.themeMode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
     val accent = Color(s.accent)
     val scheme = if (dark) darkColorScheme(
-        primary = accent, onPrimary = Color.White, secondary = accent,
-        primaryContainer = accent.copy(alpha = 0.30f), onPrimaryContainer = Color.White,
-        background = Color(0xFF111318), surface = Color(0xFF111318),
-        surfaceVariant = Color(0xFF262A33), onSurfaceVariant = Color(0xFFC4C7D0)
+        primary = lerpColor(accent, Color.White, 0.15f), onPrimary = Color(0xFF0B141A), secondary = accent,
+        primaryContainer = lerpColor(accent, Color.Black, 0.65f), onPrimaryContainer = Color(0xFFD8FDD2),
+        background = Color(0xFF0B141A), surface = Color(0xFF0B141A), onSurface = Color(0xFFE9EDEF),
+        surfaceVariant = Color(0xFF202C33), onSurfaceVariant = Color(0xFF8696A0)
     ) else lightColorScheme(
         primary = accent, onPrimary = Color.White, secondary = accent,
-        primaryContainer = accent.copy(alpha = 0.14f), onPrimaryContainer = Color(0xFF101830),
-        background = Color(0xFFF7F8FB), surface = Color(0xFFF7F8FB),
-        surfaceVariant = Color(0xFFECEEF3), onSurfaceVariant = Color(0xFF50545E)
+        primaryContainer = lerpColor(accent, Color.White, 0.82f), onPrimaryContainer = lerpColor(accent, Color.Black, 0.55f),
+        background = Color.White, surface = Color.White, onSurface = Color(0xFF111B21),
+        surfaceVariant = Color(0xFFF0F2F5), onSurfaceVariant = Color(0xFF667781)
+    )
+    val mine = if (s.myBubble != 0L) Color(s.myBubble)
+        else if (dark) lerpColor(accent, Color.Black, 0.62f) else lerpColor(accent, Color.White, 0.82f)
+    val chat = if (dark) ChatColors(
+        wallpaper = if (s.chatBg != 0L) Color(s.chatBg) else Color(0xFF0B141A), doodle = Color(0x10FFFFFF),
+        mine = mine, onMine = if (isDarkColor(mine)) Color(0xFFE9EDEF) else Color(0xFF111B21),
+        theirs = Color(0xFF202C33), onTheirs = Color(0xFFE9EDEF), meta = Color(0xFF8696A0),
+        chip = Color(0xFF0B141A), chipSelected = lerpColor(accent, Color.Black, 0.65f), onChipSelected = Color(0xFFD8FDD2),
+        divider = Color(0xFF222D34)
+    ) else ChatColors(
+        wallpaper = if (s.chatBg != 0L) Color(s.chatBg) else Color(0xFFEFEAE2), doodle = Color(0x12000000),
+        mine = mine, onMine = if (isDarkColor(mine)) Color.White else Color(0xFF111B21),
+        theirs = Color.White, onTheirs = Color(0xFF111B21), meta = Color(0xFF667781),
+        chip = Color.White, chipSelected = lerpColor(accent, Color.White, 0.82f), onChipSelected = lerpColor(accent, Color.Black, 0.55f),
+        divider = Color(0xFFE9EDEF)
     )
     val d = LocalDensity.current
-    CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * s.fontScale)) {
+    CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * s.fontScale), LocalChat provides chat) {
         MaterialTheme(colorScheme = scheme, content = content)
     }
 }

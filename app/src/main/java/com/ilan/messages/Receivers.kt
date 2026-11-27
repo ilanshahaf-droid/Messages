@@ -21,14 +21,13 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 
 object Clip {
-    fun copy(ctx: Context, text: String, toast: String? = "הועתק") {
-        try {
-            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("code", text))
-            // Android 13+ shows its own confirmation
-            if (toast != null && Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, toast, Toast.LENGTH_SHORT).show()
-        } catch (_: Exception) { }
-    }
+    fun copy(ctx: Context, text: String, toast: String? = "הועתק"): Boolean = try {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("code", text))
+        // Android 13+ shows its own confirmation
+        if (toast != null && Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, toast, Toast.LENGTH_SHORT).show()
+        true
+    } catch (_: Exception) { false }
 }
 
 object Notif {
@@ -47,7 +46,7 @@ object Notif {
     private fun nid(threadId: Long) = (threadId % 1_000_000).toInt() + 1000
 
     @SuppressLint("MissingPermission")
-    fun show(ctx: Context, threadId: Long, address: String, title: String, body: String, cat: Category, code: String?) {
+    fun show(ctx: Context, threadId: Long, address: String, title: String, body: String, cat: Category, code: String?, copied: Boolean = false) {
         ensure(ctx)
         val s = Store.settings
         if (cat == Category.SPAM && !s.notifySpam) return
@@ -59,7 +58,8 @@ object Notif {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b = NotificationCompat.Builder(ctx, ch)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(if (code != null) "$title · קוד $code" else title)
+            .setContentTitle(when { code != null && copied -> "🔑 $code הועתק – אפשר להדביק"; code != null -> "$title · קוד $code"; else -> title })
+            .setSubText(if (code != null && copied) title else null)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(open)
@@ -110,11 +110,12 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             // a contact who sends a code is still a code message for the notification
             if (code != null && it != Category.SPAM) Category.CODE else it
         }
+        var copied = false
         if (code != null) {
             Store.setLastCode(code)
-            if (Store.settings.autoCopyCodes) Clip.copy(ctx, code, "הקוד $code הועתק")
+            if (Store.settings.autoCopyCodes) copied = Clip.copy(ctx, code, "הקוד $code הועתק")
         }
-        Notif.show(ctx, tid, address, name ?: address, body, cat, code)
+        Notif.show(ctx, tid, address, name ?: address, body, cat, code, copied)
         Store.bump()
     }
 }
