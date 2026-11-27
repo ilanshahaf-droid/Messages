@@ -89,6 +89,13 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
     val curId = ids.getOrNull(pager.currentPage)
     val cur = curId?.let { byId[it] }
     var menu by remember { mutableStateOf(false) }
+    // a brand-new conversation is not in the list yet: show the recipient's name
+    var newTitle by remember(curId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(curId, cur == null) {
+        if (cur == null && curId != null) newTitle = withContext(Dispatchers.IO) {
+            SmsRepo.threadRecipients(ctx)[curId]?.joinToString(", ") { SmsRepo.contactName(ctx, it) ?: it }
+        }
+    }
 
     LaunchedEffect(curId) { if (curId != null) withContext(Dispatchers.IO) { SmsRepo.markRead(ctx, curId) } }
 
@@ -100,7 +107,7 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (cur != null) { Avatar(cur, 38); Spacer(Modifier.width(10.dp)) }
                         Column {
-                            Text(cur?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text(cur?.title ?: newTitle ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             val sub = buildString {
                                 if (cur?.isGroup == true) append("${cur.recipients.size} משתתפים")
                                 else if (cur?.name != null) append(cur.address)
@@ -187,7 +194,7 @@ fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Bool
             if (err != null) android.widget.Toast.makeText(ctx, err, android.widget.Toast.LENGTH_LONG).show() else onDone()
         }
     }
-    var tv by remember(threadId) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    var tv by remember(threadId) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(Drafts.map.remove(threadId) ?: "")) }
     var emoji by remember(threadId) { mutableStateOf(false) }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -206,6 +213,7 @@ fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Bool
         msgs = withContext(Dispatchers.IO) { SmsRepo.loadMessages(ctx, threadId) }
         if (recips == null) recips = withContext(Dispatchers.IO) {
             (SmsRepo.cached ?: SmsRepo.loadThreads(ctx)).find { it.id == threadId }?.recipients
+                ?: SmsRepo.threadRecipients(ctx)[threadId]?.takeIf { it.isNotEmpty() }
         }
     }
     LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) list.scrollToItem(0) }
@@ -488,56 +496,79 @@ fun AttachMenu(onGallery: () -> Unit, onCamera: () -> Unit, onFile: () -> Unit, 
     }
 }
 
+/** Text waiting to be put into a conversation's input (e.g. shared from another app). */
+object Drafts { val map = HashMap<Long, String>() }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewMessageScreen(threads: List<ThreadInfo>, to0: String, text0: String, isDefault: Boolean, onBack: () -> Unit, onOpenThread: (Long) -> Unit) {
     val ctx = LocalContext.current
     var to by rememberSaveable { mutableStateOf(to0) }
-    var text by rememberSaveable { mutableStateOf(text0) }
     var contacts by remember { mutableStateOf(listOf<Contact>()) }
     LaunchedEffect(to) { contacts = withContext(Dispatchers.IO) { SmsRepo.searchContacts(ctx, to) } }
-    val matchesThreads = if (to.isBlank()) threads.filter { it.category == Category.PERSONAL }.take(15)
+    val matchesThreads = if (to.isBlank()) threads.filter { it.category == Category.PERSONAL }.take(20)
     else threads.filter { it.title.contains(to, true) || it.address.contains(to) }.take(10)
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { try { focus.requestFocus() } catch (_: Exception) { } }
+
+    // choosing a recipient opens the conversation; the message is written there
+    fun open(id: Long) { if (text0.isNotEmpty()) Drafts.map[id] = text0; onOpenThread(id) }
+    fun openNumber(number: String) {
+        val existing = threads.firstOrNull { !it.isGroup && Mms.sameNumber(it.address, number) }
+        val tid = existing?.id ?: SmsRepo.threadIdFor(ctx, number.trim())
+        if (tid >= 0) open(tid)
+    }
+    val typedNumber = to.filter { it.isDigit() || it == '+' }.takeIf { it.count { c -> c.isDigit() } >= 3 && to.none { c -> c.isLetter() } }
 
     Scaffold(topBar = {
         TopAppBar(navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזרה") } },
-            title = { Text("הודעה חדשה", fontWeight = FontWeight.Bold) })
+            title = { Text("הודעה חדשה", fontWeight = FontWeight.Bold) },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface))
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            OutlinedTextField(to, { to = it }, Modifier.fillMaxWidth().padding(12.dp), label = { Text("אל: שם או מספר") }, singleLine = true,
-                shape = RoundedCornerShape(16.dp))
-            LazyColumn(Modifier.weight(1f)) {
-                if (matchesThreads.isNotEmpty()) item { SectionTitle("שיחות") }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("אל:", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 17.sp)
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
+                    if (to.isEmpty()) Text("שם או מספר טלפון", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 17.sp)
+                    androidx.compose.foundation.text.BasicTextField(to, { to = it }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { typedNumber?.let { openNumber(it) } }),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go))
+                }
+                if (to.isNotEmpty()) IconButton(onClick = { to = "" }, Modifier.size(32.dp)) { Text("✕", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            if (!isDefault) Text("כדי לשלוח צריך להגדיר את האפליקציה כברירת מחדל", Modifier.padding(16.dp, 4.dp),
+                fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+            LazyColumn(Modifier.weight(1f).imePadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                if (typedNumber != null) item {
+                    Row(Modifier.fillMaxWidth().clickable { openNumber(typedNumber) }.padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Filled.Send, null, tint = MaterialTheme.colorScheme.onPrimary)
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Text("שליחה אל $typedNumber", fontWeight = FontWeight.Medium, fontSize = 17.sp)
+                    }
+                }
+                if (matchesThreads.isNotEmpty()) item { SectionTitle(if (to.isBlank()) "שיחות אחרונות" else "שיחות") }
                 items(matchesThreads, key = { "t" + it.id }) { t ->
-                    Row(Modifier.fillMaxWidth().clickable { onOpenThread(t.id) }.padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(t, 40); Spacer(Modifier.width(12.dp))
-                        Column { Text(t.title, fontWeight = FontWeight.Medium); if (t.name != null) Text(t.address, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Row(Modifier.fillMaxWidth().clickable { open(t.id) }.padding(16.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(t, 48); Spacer(Modifier.width(14.dp))
+                        Column { Text(t.title, fontWeight = FontWeight.Medium, fontSize = 17.sp)
+                            if (t.name != null && !t.isGroup) Text(t.address, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
                 if (contacts.isNotEmpty()) item { SectionTitle("אנשי קשר") }
                 items(contacts, key = { "c" + it.number }) { c ->
-                    Row(Modifier.fillMaxWidth().clickable { to = c.number }.padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).clip(CircleShape).background(avatarColor(c.number)), contentAlignment = Alignment.Center) {
-                            Text(c.name.take(1), color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column { Text(c.name, fontWeight = FontWeight.Medium); Text(c.number, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Row(Modifier.fillMaxWidth().clickable { openNumber(c.number) }.padding(16.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(ThreadInfo(-1, c.number, c.name, "", 0, 0, 0, null, 0, false, Category.PERSONAL,
+                            photo = SmsRepo.photoFor(ctx, c.number)), 48)
+                        Spacer(Modifier.width(14.dp))
+                        Column { Text(c.name, fontWeight = FontWeight.Medium, fontSize = 17.sp); Text(c.number, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
-                }
-            }
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(8.dp), verticalAlignment = Alignment.Bottom) {
-                OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("הודעה") }, maxLines = 6, shape = RoundedCornerShape(24.dp))
-                Spacer(Modifier.width(6.dp))
-                val can = isDefault && text.isNotBlank() && to.any { it.isDigit() }
-                Box(Modifier.size(52.dp).clip(CircleShape).background(if (can) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(enabled = can) {
-                        val number = to.trim()
-                        SmsRepo.send(ctx, number, text)
-                        val tid = SmsRepo.threadIdFor(ctx, number)
-                        text = ""
-                        if (tid >= 0) onOpenThread(tid) else onBack()
-                    }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Filled.Send, "שלח", tint = if (can) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
