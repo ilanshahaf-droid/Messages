@@ -1,0 +1,205 @@
+package com.ilan.messages
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+val accentChoices = listOf(0xFF3D63FFL, 0xFF00A884L, 0xFF8E5CF7L, 0xFFE8614DL, 0xFFD6487EL, 0xFFF2A31BL, 0xFF1E9BD7L, 0xFF37474FL)
+val bgChoices = listOf(0L, 0xFFFFFFFFL, 0xFFF1EDE4L, 0xFFE8F1FBL, 0xFFEAF5EBL, 0xFFF6ECF6L, 0xFF1B1F27L, 0xFF0B141AL)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(isDefault: Boolean, onRequestDefault: () -> Unit, onBack: () -> Unit) {
+    val s = Store.settings
+    fun up(n: Settings) = Store.updateSettings(n)
+    var editFolder by remember { mutableStateOf<Folder?>(null) }
+    var addFolder by remember { mutableStateOf(false) }
+    var delFolder by remember { mutableStateOf<Folder?>(null) }
+
+    Scaffold(topBar = {
+        TopAppBar(navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזרה") } },
+            title = { Text("הגדרות ועיצוב", fontWeight = FontWeight.Bold) })
+    }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            if (!isDefault) Card(Modifier.fillMaxWidth().padding(vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("האפליקציה אינה אפליקציית ההודעות הראשית", fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp)); Button(onClick = onRequestDefault) { Text("הגדר כברירת מחדל") }
+                }
+            }
+
+            Group("🎨 מראה") {
+                Label("ערכת נושא")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("לפי המערכת", "בהיר", "כהה").forEachIndexed { i, l -> Choice(l, s.themeMode == i) { up(s.copy(themeMode = i)) } }
+                }
+                Label("צבע ראשי")
+                ColorRow(accentChoices, s.accent) { up(s.copy(accent = it)) }
+                Label("צבע הבועות שלי")
+                ColorRow(listOf(0L) + accentChoices, s.myBubble, zeroLabel = "כמו הצבע הראשי") { up(s.copy(myBubble = it)) }
+                Label("רקע השיחה")
+                ColorRow(bgChoices, s.chatBg, zeroLabel = "רגיל") { up(s.copy(chatBg = it)) }
+                Label("גודל טקסט: " + (s.fontScale * 100).toInt() + "%")
+                Slider(s.fontScale, { up(s.copy(fontScale = (Math.round(it * 20) / 20f))) }, valueRange = 0.85f..1.45f)
+                Label("עיגול פינות הבועות: " + s.bubbleRadius)
+                Slider(s.bubbleRadius.toFloat(), { up(s.copy(bubbleRadius = it.toInt())) }, valueRange = 4f..26f)
+                PreviewBubbles(s)
+            }
+
+            Group("📋 רשימת השיחות") {
+                Toggle("תצוגה צפופה (יותר שיחות במסך)", s.compactList) { up(s.copy(compactList = it)) }
+                Toggle("הצג תמונות/אותיות של אנשי קשר", s.showAvatars) { up(s.copy(showAvatars = it)) }
+                Toggle("הצג תווית סוג (קוד / פרסום / ספאם)", s.showCategoryChips) { up(s.copy(showCategoryChips = it)) }
+                Toggle("הצג פס מעבר בין שיחות בהחלקה", s.swipeHint) { up(s.copy(swipeHint = it)) }
+            }
+
+            Group("🔑 קודים והתראות") {
+                Toggle("העתק אוטומטית כל קוד שמגיע", s.autoCopyCodes) { up(s.copy(autoCopyCodes = it)) }
+                Toggle("התראה עם צליל על הודעות פרסום", s.notifyPromo) { up(s.copy(notifyPromo = it)) }
+                Toggle("התראה על הודעות ספאם", s.notifySpam) { up(s.copy(notifySpam = it)) }
+            }
+
+            Group("📁 תיקיות") {
+                Store.folders.forEachIndexed { i, f ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(f.emoji + "  " + f.name, Modifier.weight(1f), fontSize = 16.sp)
+                        IconButton(onClick = { Store.moveFolder(f.id, -1) }, enabled = i > 0) { Icon(Icons.Filled.KeyboardArrowUp, "למעלה") }
+                        IconButton(onClick = { Store.moveFolder(f.id, 1) }, enabled = i < Store.folders.size - 1) { Icon(Icons.Filled.KeyboardArrowDown, "למטה") }
+                        IconButton(onClick = { editFolder = f }) { Icon(Icons.Filled.Edit, "עריכה") }
+                        IconButton(onClick = { delFolder = f }) { Icon(Icons.Filled.Delete, "מחיקה") }
+                    }
+                }
+                OutlinedButton(onClick = { addFolder = true }) { Text("+ תיקייה חדשה") }
+                Text("כדי להוסיף שיחה לתיקייה: לחיצה ארוכה על השיחה ברשימה.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            Group("🛡️ זיהוי סוגי הודעות") {
+                Text("הזיהוי אוטומטי: אנשי קשר ושיחות שעניתי בהן = נחוצות; הודעה עם קוד = קודים; שולח עסקי עם 'להסרה' / קישור = פרסום; מספר לא מוכר עם קישור חשוד = ספאם.",
+                    fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Text("טעות בזיהוי? לחיצה ארוכה על השיחה ← בחר את הסוג הנכון. ההגדרה נשמרת לשולח.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (Store.overrides.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("שולחים שסיווגת ידנית: " + Store.overrides.size, fontSize = 13.sp)
+                }
+            }
+            Spacer(Modifier.height(40.dp))
+        }
+    }
+    if (addFolder) FolderDialog(null) { addFolder = false }
+    editFolder?.let { f -> FolderDialog(f) { editFolder = null } }
+    delFolder?.let { f ->
+        AlertDialog(onDismissRequest = { delFolder = null }, title = { Text("למחוק את התיקייה ${f.name}?") },
+            text = { Text("השיחות עצמן לא יימחקו, רק השיוך לתיקייה.") },
+            confirmButton = { TextButton(onClick = { Store.deleteFolder(f.id); delFolder = null }) { Text("מחק") } },
+            dismissButton = { TextButton(onClick = { delFolder = null }) { Text("ביטול") } })
+    }
+}
+
+@Composable
+fun Group(title: String, content: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp), shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Spacer(Modifier.height(6.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+fun Label(t: String) { Text(t, Modifier.padding(top = 10.dp, bottom = 4.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+
+@Composable
+fun Choice(label: String, sel: Boolean, onClick: () -> Unit) {
+    Box(Modifier.clip(RoundedCornerShape(16.dp))
+        .background(if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+        .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Text(label, color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+    }
+}
+
+@Composable
+fun ColorRow(colors: List<Long>, sel: Long, zeroLabel: String? = null, onPick: (Long) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        colors.forEach { c ->
+            val isSel = c == sel
+            Box(Modifier.size(32.dp).clip(CircleShape)
+                .background(if (c == 0L) MaterialTheme.colorScheme.surface else Color(c))
+                .border(if (isSel) 3.dp else 1.dp, if (isSel) MaterialTheme.colorScheme.onSurface else Color.Gray.copy(alpha = 0.4f), CircleShape)
+                .clickable { onPick(c) }, contentAlignment = Alignment.Center) {
+                if (c == 0L) Text("A", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+    if (zeroLabel != null && sel == 0L) Text("A = $zeroLabel", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!value) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), fontSize = 15.sp)
+        Switch(value, onChange)
+    }
+}
+
+@Composable
+fun PreviewBubbles(s: Settings) {
+    Label("תצוגה מקדימה")
+    val bg = if (s.chatBg != 0L) Color(s.chatBg) else MaterialTheme.colorScheme.background
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Bubble(Msg(-1, "היי, מתי נפגשים מחר?", System.currentTimeMillis() - 60_000, android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX), s) {}
+        Bubble(Msg(-2, "בעשר בבוקר מתאים לי 👍", System.currentTimeMillis(), android.provider.Telephony.Sms.MESSAGE_TYPE_SENT), s) {}
+    }
+    Spacer(Modifier.width(1.dp).widthIn(max = 1.dp))
+}

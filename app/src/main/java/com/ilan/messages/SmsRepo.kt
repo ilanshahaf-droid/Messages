@@ -1,0 +1,219 @@
+package com.ilan.messages
+
+import android.Manifest
+import android.app.PendingIntent
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.ContactsContract
+import android.provider.Telephony
+import android.telephony.SmsManager
+import androidx.core.content.ContextCompat
+
+data class ThreadInfo(
+    val id: Long,
+    val address: String,
+    val name: String?,
+    val snippet: String,
+    val date: Long,
+    val lastType: Int,
+    val unread: Int,
+    val lastIncomingBody: String?,
+    val lastIncomingDate: Long,
+    val hasOutgoing: Boolean,
+    val category: Category
+) {
+    val title: String get() = name ?: address
+}
+
+data class Msg(val id: Long, val body: String, val date: Long, val type: Int) {
+    val incoming get() = type == Telephony.Sms.MESSAGE_TYPE_INBOX
+    val failed get() = type == Telephony.Sms.MESSAGE_TYPE_FAILED
+    val pending get() = type == Telephony.Sms.MESSAGE_TYPE_OUTBOX || type == Telephony.Sms.MESSAGE_TYPE_QUEUED
+}
+
+data class Contact(val name: String, val number: String)
+
+object SmsRepo {
+    private val nameCache = HashMap<String, String?>()
+
+    fun has(ctx: Context, perm: String) =
+        ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED
+
+    fun isDefault(ctx: Context) = Telephony.Sms.getDefaultSmsPackage(ctx) == ctx.packageName
+
+    fun contactName(ctx: Context, address: String): String? {
+        if (address.isBlank() || Classifier.isAlphaSender(address)) return null
+        synchronized(nameCache) { if (nameCache.containsKey(address)) return nameCache[address] }
+        var n: String? = null
+        if (has(ctx, Manifest.permission.READ_CONTACTS)) try {
+            val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(address))
+            ctx.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) n = it.getString(0)
+            }
+        } catch (_: Exception) { }
+        synchronized(nameCache) { nameCache[address] = n }
+        return n
+    }
+
+    fun clearNameCache() = synchronized(nameCache) { nameCache.clear() }
+
+    fun searchContacts(ctx: Context, q: String): List<Contact> {
+        if (q.isBlank() || !has(ctx, Manifest.permission.READ_CONTACTS)) return emptyList()
+        val out = ArrayList<Contact>()
+        try {
+            val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(q))
+            ctx.contentResolver.query(uri, arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { c ->
+                val seen = HashSet<String>()
+                while (c.moveToNext() && out.size < 20) {
+                    val num = c.getString(1) ?: continue
+                    if (seen.add(Classifier.norm(num))) out.add(Contact(c.getString(0) ?: num, num))
+                }
+            }
+        } catch (_: Exception) { }
+        return out
+    }
+
+    private class B(val id: Long, val address: String, val snippet: String, val date: Long, val type: Int) {
+        var unread = 0; var inBody: String? = null; var inDate = 0L; var out = false
+    }
+
+    fun loadThreads(ctx: Context): List<ThreadInfo> {
+        if (!has(ctx, Manifest.permission.READ_SMS)) return emptyList()
+        val map = LinkedHashMap<Long, B>()
+        try {
+            ctx.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.READ, Telephony.Sms.TYPE),
+                null, null, Telephony.Sms.DATE + " DESC"
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val tid = c.getLong(0)
+                    val type = c.getInt(5)
+                    var b = map[tid]
+                    if (b == null) {
+                        b = B(tid, c.getString(1) ?: "", c.getString(2) ?: "", c.getLong(3), type)
+                        map[tid] = b
+                    }
+                    if (type == Telephony.Sms.MESSAGE_TYPE_INBOX) {
+                        if (c.getInt(4) == 0) b.unread++
+                        if (b.inBody == null) { b.inBody = c.getString(2); b.inDate = c.getLong(3) }
+                    } else b.out = true
+                }
+            }
+        } catch (_: Exception) { }
+        return map.values.map { b ->
+            val name = contactName(ctx, b.address)
+            ThreadInfo(b.id, b.address, name, b.snippet, b.date, b.type, b.unread, b.inBody, b.inDate, b.out,
+                Classifier.classify(b.address, b.inBody, name != null, b.out))
+        }
+    }
+
+    fun loadMessages(ctx: Context, threadId: Long, limit: Int = 800): List<Msg> {
+        val out = ArrayList<Msg>()
+        try {
+            ctx.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms._ID, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE),
+                Telephony.Sms.THREAD_ID + "=?", arrayOf(threadId.toString()),
+                Telephony.Sms.DATE + " DESC LIMIT " + limit
+            )?.use { c -> while (c.moveToNext()) out.add(Msg(c.getLong(0), c.getString(1) ?: "", c.getLong(2), c.getInt(3))) }
+        } catch (_: Exception) { }
+        out.reverse()
+        return out
+    }
+
+    fun markRead(ctx: Context, threadId: Long) {
+        if (!isDefault(ctx)) return
+        try {
+            val v = ContentValues().apply { put(Telephony.Sms.READ, 1); put(Telephony.Sms.SEEN, 1) }
+            ctx.contentResolver.update(Telephony.Sms.CONTENT_URI, v,
+                Telephony.Sms.THREAD_ID + "=? AND " + Telephony.Sms.READ + "=0", arrayOf(threadId.toString()))
+        } catch (_: Exception) { }
+        Notif.cancel(ctx, threadId)
+    }
+
+    fun markAllRead(ctx: Context) {
+        if (!isDefault(ctx)) return
+        try {
+            val v = ContentValues().apply { put(Telephony.Sms.READ, 1); put(Telephony.Sms.SEEN, 1) }
+            ctx.contentResolver.update(Telephony.Sms.CONTENT_URI, v, Telephony.Sms.READ + "=0", null)
+        } catch (_: Exception) { }
+    }
+
+    fun deleteThread(ctx: Context, threadId: Long): Boolean = try {
+        ctx.contentResolver.delete(Telephony.Sms.CONTENT_URI, Telephony.Sms.THREAD_ID + "=?", arrayOf(threadId.toString())) > 0
+    } catch (_: Exception) { false }
+
+    fun deleteMessage(ctx: Context, id: Long): Boolean = try {
+        ctx.contentResolver.delete(Uri.withAppendedPath(Telephony.Sms.CONTENT_URI, id.toString()), null, null) > 0
+    } catch (_: Exception) { false }
+
+    fun threadIdFor(ctx: Context, address: String): Long =
+        try { Telephony.Threads.getOrCreateThreadId(ctx, address) } catch (_: Exception) { -1L }
+
+    /** Saves an incoming SMS (the default SMS app must do it itself). Returns the thread id. */
+    fun insertIncoming(ctx: Context, address: String, body: String, sentAt: Long, subId: Int): Long {
+        val v = ContentValues().apply {
+            put(Telephony.Sms.ADDRESS, address)
+            put(Telephony.Sms.BODY, body)
+            put(Telephony.Sms.DATE, System.currentTimeMillis())
+            put(Telephony.Sms.DATE_SENT, sentAt)
+            put(Telephony.Sms.READ, 0)
+            put(Telephony.Sms.SEEN, 0)
+            put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+            if (subId >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, subId)
+        }
+        val uri = try { ctx.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, v) } catch (_: Exception) { null }
+        var tid = -1L
+        if (uri != null) try {
+            ctx.contentResolver.query(uri, arrayOf(Telephony.Sms.THREAD_ID), null, null, null)?.use { if (it.moveToFirst()) tid = it.getLong(0) }
+        } catch (_: Exception) { }
+        if (tid < 0) tid = threadIdFor(ctx, address)
+        return tid
+    }
+
+    @Suppress("DEPRECATION")
+    private fun smsManager(ctx: Context): SmsManager =
+        if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
+
+    /** Sends an SMS and records it in the SMS database. */
+    fun send(ctx: Context, address: String, text: String): Boolean {
+        if (text.isBlank() || address.isBlank()) return false
+        val v = ContentValues().apply {
+            put(Telephony.Sms.ADDRESS, address)
+            put(Telephony.Sms.BODY, text)
+            put(Telephony.Sms.DATE, System.currentTimeMillis())
+            put(Telephony.Sms.READ, 1)
+            put(Telephony.Sms.SEEN, 1)
+            put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
+        }
+        val uri = try { ctx.contentResolver.insert(Telephony.Sms.CONTENT_URI, v) } catch (_: Exception) { null }
+        return try {
+            val sm = smsManager(ctx)
+            val parts = sm.divideMessage(text)
+            val req = (System.currentTimeMillis() and 0x7fffffffL).toInt()
+            val sentPi = PendingIntent.getBroadcast(ctx, req,
+                Intent(ctx, SentReceiver::class.java).putExtra("uri", uri?.toString()),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val sentList = ArrayList<PendingIntent?>().apply { repeat(parts.size) { add(if (it == parts.size - 1) sentPi else null) } }
+            if (parts.size > 1) sm.sendMultipartTextMessage(address, null, parts, sentList, null)
+            else sm.sendTextMessage(address, null, text, sentPi, null)
+            Store.bump()
+            true
+        } catch (e: Exception) {
+            if (uri != null) setType(ctx, uri, Telephony.Sms.MESSAGE_TYPE_FAILED)
+            Store.bump()
+            false
+        }
+    }
+
+    fun setType(ctx: Context, uri: Uri, type: Int) {
+        try { ctx.contentResolver.update(uri, ContentValues().apply { put(Telephony.Sms.TYPE, type) }, null, null) } catch (_: Exception) { }
+    }
+}

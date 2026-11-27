@@ -1,0 +1,181 @@
+package com.ilan.messages
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import android.provider.Telephony
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
+
+object Clip {
+    fun copy(ctx: Context, text: String, toast: String? = "הועתק") {
+        try {
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("code", text))
+            // Android 13+ shows its own confirmation
+            if (toast != null && Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, toast, Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) { }
+    }
+}
+
+object Notif {
+    const val CH_MAIN = "messages"
+    const val CH_CODES = "codes"
+    const val CH_QUIET = "quiet"
+    const val KEY_REPLY = "reply_text"
+
+    fun ensure(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH_MAIN, "הודעות", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_CODES, "קודי אימות", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_QUIET, "פרסום וספאם (שקט)", NotificationManager.IMPORTANCE_LOW))
+    }
+
+    private fun nid(threadId: Long) = (threadId % 1_000_000).toInt() + 1000
+
+    @SuppressLint("MissingPermission")
+    fun show(ctx: Context, threadId: Long, address: String, title: String, body: String, cat: Category, code: String?) {
+        ensure(ctx)
+        val s = Store.settings
+        if (cat == Category.SPAM && !s.notifySpam) return
+        val quiet = cat == Category.PROMO && !s.notifyPromo
+        val ch = when { code != null -> CH_CODES; quiet -> CH_QUIET; else -> CH_MAIN }
+        val req = nid(threadId)
+        val open = PendingIntent.getActivity(ctx, req,
+            Intent(ctx, MainActivity::class.java).putExtra("thread", threadId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b = NotificationCompat.Builder(ctx, ch)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(if (code != null) "$title · קוד $code" else title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setColor(s.accent.toInt())
+            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+        if (code != null) {
+            val copy = PendingIntent.getBroadcast(ctx, req + 1,
+                Intent(ctx, ActionReceiver::class.java).setAction("copy").putExtra("code", code).putExtra("thread", threadId),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(0, "📋 העתק $code", copy)
+        }
+        if (cat == Category.PERSONAL || code == null) {
+            val ri = RemoteInput.Builder(KEY_REPLY).setLabel("תשובה").build()
+            val reply = PendingIntent.getBroadcast(ctx, req + 2,
+                Intent(ctx, ActionReceiver::class.java).setAction("reply").putExtra("thread", threadId).putExtra("address", address),
+                PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+            b.addAction(NotificationCompat.Action.Builder(0, "השב", reply).addRemoteInput(ri).setAllowGeneratedReplies(true).build())
+        }
+        val read = PendingIntent.getBroadcast(ctx, req + 3,
+            Intent(ctx, ActionReceiver::class.java).setAction("read").putExtra("thread", threadId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        b.addAction(0, "סמן כנקרא", read)
+        try { NotificationManagerCompat.from(ctx).notify(req, b.build()) } catch (_: SecurityException) { }
+    }
+
+    fun cancel(ctx: Context, threadId: Long) {
+        try { NotificationManagerCompat.from(ctx).cancel(nid(threadId)) } catch (_: Exception) { }
+    }
+}
+
+/** Incoming SMS — delivered only to the default SMS app. */
+class SmsDeliverReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != Telephony.Sms.Intents.SMS_DELIVER_ACTION) return
+        Store.init(ctx)
+        val msgs = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
+        if (msgs.isEmpty()) return
+        val address = msgs[0].displayOriginatingAddress ?: msgs[0].originatingAddress ?: ""
+        val body = msgs.joinToString("") { it.displayMessageBody ?: it.messageBody ?: "" }
+        val subId = intent.getIntExtra("subscription", intent.getIntExtra("android.telephony.extra.SUBSCRIPTION_INDEX", -1))
+        val tid = SmsRepo.insertIncoming(ctx, address, body, msgs[0].timestampMillis, subId)
+
+        val name = SmsRepo.contactName(ctx, address)
+        val code = Otp.find(body)
+        val cat = Classifier.classify(address, body, name != null, false).let {
+            // a contact who sends a code is still a code message for the notification
+            if (code != null && it != Category.SPAM) Category.CODE else it
+        }
+        if (code != null) {
+            Store.setLastCode(code)
+            if (Store.settings.autoCopyCodes) Clip.copy(ctx, code, "הקוד $code הועתק")
+        }
+        Notif.show(ctx, tid, address, name ?: address, body, cat, code)
+        Store.bump()
+    }
+}
+
+/** MMS notification push — full MMS support is planned for a later stage. */
+class MmsReceiver : BroadcastReceiver() {
+    @SuppressLint("MissingPermission")
+    override fun onReceive(ctx: Context, intent: Intent) {
+        Notif.ensure(ctx)
+        val b = NotificationCompat.Builder(ctx, Notif.CH_MAIN)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("התקבלה הודעת MMS")
+            .setContentText("הודעות תמונה/קבוצה עדיין לא נתמכות באפליקציה")
+            .setAutoCancel(true)
+        try { NotificationManagerCompat.from(ctx).notify(999, b.build()) } catch (_: SecurityException) { }
+    }
+}
+
+class SentReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val u = intent.getStringExtra("uri") ?: return
+        val ok = resultCode == Activity.RESULT_OK
+        SmsRepo.setType(ctx, Uri.parse(u), if (ok) Telephony.Sms.MESSAGE_TYPE_SENT else Telephony.Sms.MESSAGE_TYPE_FAILED)
+        Store.init(ctx); Store.bump()
+        if (!ok) Toast.makeText(ctx, "שליחת ההודעה נכשלה", Toast.LENGTH_LONG).show()
+    }
+}
+
+class ActionReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        Store.init(ctx)
+        val tid = intent.getLongExtra("thread", -1)
+        when (intent.action) {
+            "copy" -> {
+                Clip.copy(ctx, intent.getStringExtra("code") ?: return, "הקוד הועתק")
+                if (tid >= 0) SmsRepo.markRead(ctx, tid)
+            }
+            "read" -> if (tid >= 0) SmsRepo.markRead(ctx, tid)
+            "reply" -> {
+                val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notif.KEY_REPLY)?.toString()
+                val addr = intent.getStringExtra("address")
+                if (!text.isNullOrBlank() && addr != null) {
+                    SmsRepo.send(ctx, addr, text)
+                    if (tid >= 0) SmsRepo.markRead(ctx, tid)
+                }
+            }
+        }
+        Store.bump()
+    }
+}
+
+/** "Reply with a message" when declining a call. */
+class RespondService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "android.intent.action.RESPOND_VIA_MESSAGE") {
+            val addr = intent.data?.schemeSpecificPart?.substringBefore('?')
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!addr.isNullOrBlank() && !text.isNullOrBlank()) { Store.init(this); SmsRepo.send(this, addr, text) }
+        }
+        stopSelf(startId)
+        return START_NOT_STICKY
+    }
+}

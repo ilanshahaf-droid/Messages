@@ -1,0 +1,149 @@
+package com.ilan.messages
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class Category(val label: String, val emoji: String) {
+    PERSONAL("נחוצות", "💬"),
+    CODE("קודים", "🔑"),
+    PROMO("פרסום", "📢"),
+    SPAM("ספאם", "🚫")
+}
+
+data class Folder(val id: String, val name: String, val emoji: String)
+
+data class Settings(
+    val themeMode: Int = 0,            // 0 system, 1 light, 2 dark
+    val accent: Long = 0xFF3D63FFL,
+    val fontScale: Float = 1f,
+    val bubbleRadius: Int = 18,
+    val chatBg: Long = 0L,             // 0 = theme default
+    val compactList: Boolean = false,
+    val showAvatars: Boolean = true,
+    val showCategoryChips: Boolean = true,
+    val autoCopyCodes: Boolean = true,
+    val notifyPromo: Boolean = false,  // promotional messages arrive silently by default
+    val notifySpam: Boolean = false,
+    val swipeHint: Boolean = true,
+    val myBubble: Long = 0L            // 0 = accent colour
+)
+
+/** App-wide state (folders, category overrides, design settings), persisted in SharedPreferences. */
+object Store {
+    private lateinit var sp: SharedPreferences
+
+    var folders by mutableStateOf(listOf<Folder>())
+    var threadFolders by mutableStateOf(mapOf<Long, Set<String>>())
+    var overrides by mutableStateOf(mapOf<String, Category>())
+    var settings by mutableStateOf(Settings())
+    /** bumped whenever the SMS database changes, so screens reload */
+    var version by mutableIntStateOf(0)
+
+    fun init(ctx: Context) {
+        if (::sp.isInitialized) return
+        sp = ctx.applicationContext.getSharedPreferences("store", Context.MODE_PRIVATE)
+        load()
+    }
+
+    fun bump() { version++ }
+
+    private fun load() {
+        val fj = sp.getString("folders", null)
+        folders = if (fj == null) listOf(
+            Folder("fav", "מועדפים", "⭐"),
+            Folder("later", "להגיב אחר כך", "⏰")
+        ) else JSONArray(fj).let { a ->
+            (0 until a.length()).map { i -> a.getJSONObject(i).let { Folder(it.getString("id"), it.getString("name"), it.optString("emoji", "📁")) } }
+        }
+        threadFolders = sp.getString("tf", null)?.let { s ->
+            val o = JSONObject(s); val m = HashMap<Long, Set<String>>()
+            o.keys().forEach { k -> val a = o.getJSONArray(k); m[k.toLong()] = (0 until a.length()).map { a.getString(it) }.toSet() }
+            m
+        } ?: emptyMap()
+        overrides = sp.getString("ov", null)?.let { s ->
+            val o = JSONObject(s); val m = HashMap<String, Category>()
+            o.keys().forEach { k -> runCatching { m[k] = Category.valueOf(o.getString(k)) } }
+            m
+        } ?: emptyMap()
+        settings = sp.getString("settings", null)?.let { s ->
+            val o = JSONObject(s); val d = Settings()
+            Settings(
+                themeMode = o.optInt("themeMode", d.themeMode),
+                accent = o.optLong("accent", d.accent),
+                fontScale = o.optDouble("fontScale", d.fontScale.toDouble()).toFloat(),
+                bubbleRadius = o.optInt("bubbleRadius", d.bubbleRadius),
+                chatBg = o.optLong("chatBg", d.chatBg),
+                compactList = o.optBoolean("compactList", d.compactList),
+                showAvatars = o.optBoolean("showAvatars", d.showAvatars),
+                showCategoryChips = o.optBoolean("showCategoryChips", d.showCategoryChips),
+                autoCopyCodes = o.optBoolean("autoCopyCodes", d.autoCopyCodes),
+                notifyPromo = o.optBoolean("notifyPromo", d.notifyPromo),
+                notifySpam = o.optBoolean("notifySpam", d.notifySpam),
+                swipeHint = o.optBoolean("swipeHint", d.swipeHint),
+                myBubble = o.optLong("myBubble", d.myBubble)
+            )
+        } ?: Settings()
+    }
+
+    private fun saveFolders() {
+        val a = JSONArray()
+        folders.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("emoji", it.emoji)) }
+        val o = JSONObject()
+        threadFolders.forEach { (k, v) -> if (v.isNotEmpty()) o.put(k.toString(), JSONArray(v.toList())) }
+        sp.edit().putString("folders", a.toString()).putString("tf", o.toString()).apply()
+    }
+
+    fun updateSettings(s: Settings) {
+        settings = s
+        sp.edit().putString("settings", JSONObject()
+            .put("themeMode", s.themeMode).put("accent", s.accent).put("fontScale", s.fontScale.toDouble())
+            .put("bubbleRadius", s.bubbleRadius).put("chatBg", s.chatBg).put("compactList", s.compactList)
+            .put("showAvatars", s.showAvatars).put("showCategoryChips", s.showCategoryChips)
+            .put("autoCopyCodes", s.autoCopyCodes).put("notifyPromo", s.notifyPromo).put("notifySpam", s.notifySpam)
+            .put("swipeHint", s.swipeHint).put("myBubble", s.myBubble).toString()).apply()
+    }
+
+    fun addFolder(name: String, emoji: String) {
+        folders = folders + Folder("f" + System.currentTimeMillis(), name, emoji); saveFolders()
+    }
+    fun renameFolder(id: String, name: String, emoji: String) {
+        folders = folders.map { if (it.id == id) it.copy(name = name, emoji = emoji) else it }; saveFolders()
+    }
+    fun deleteFolder(id: String) {
+        folders = folders.filter { it.id != id }
+        threadFolders = threadFolders.mapValues { it.value - id }; saveFolders()
+    }
+    fun moveFolder(id: String, delta: Int) {
+        val l = folders.toMutableList(); val i = l.indexOfFirst { it.id == id }; val j = i + delta
+        if (i < 0 || j < 0 || j >= l.size) return
+        val t = l[i]; l[i] = l[j]; l[j] = t; folders = l; saveFolders()
+    }
+    fun toggleFolder(threadId: Long, folderId: String) {
+        val cur = threadFolders[threadId] ?: emptySet()
+        threadFolders = threadFolders + (threadId to (if (folderId in cur) cur - folderId else cur + folderId))
+        saveFolders()
+    }
+    fun foldersOf(threadId: Long): Set<String> = threadFolders[threadId] ?: emptySet()
+
+    fun setOverride(address: String, cat: Category?) {
+        val k = Classifier.norm(address)
+        overrides = if (cat == null) overrides - k else overrides + (k to cat)
+        val o = JSONObject(); overrides.forEach { (a, c) -> o.put(a, c.name) }
+        sp.edit().putString("ov", o.toString()).apply()
+    }
+
+    // most recent code, for the banner at the top of the list
+    fun lastCode(): Pair<String, Long>? {
+        val c = sp.getString("lastCode", null) ?: return null
+        return c to sp.getLong("lastCodeAt", 0)
+    }
+    fun setLastCode(code: String) {
+        sp.edit().putString("lastCode", code).putLong("lastCodeAt", System.currentTimeMillis()).apply()
+    }
+}
