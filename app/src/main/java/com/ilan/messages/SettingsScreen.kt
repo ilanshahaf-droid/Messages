@@ -57,7 +57,7 @@ import androidx.compose.ui.unit.sp
 val accentChoices = listOf(0xFF1DAA61L, 0xFF3D63FFL, 0xFF00A884L, 0xFF8E5CF7L, 0xFFE8614DL, 0xFFD6487EL, 0xFFF2A31BL, 0xFF1E9BD7L)
 val bgChoices = listOf(0L, 0xFFFFFFFFL, 0xFFDCF8C6L, 0xFFE8F1FBL, 0xFFEAF5EBL, 0xFFF6ECF6L, 0xFF1B1F27L, 0xFF0B141AL)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(isDefault: Boolean, onRequestDefault: () -> Unit, onBack: () -> Unit) {
     val s = Store.settings
@@ -95,6 +95,18 @@ fun SettingsScreen(isDefault: Boolean, onRequestDefault: () -> Unit, onBack: () 
                 Label("עיגול פינות הבועות: " + s.bubbleRadius)
                 Slider(s.bubbleRadius.toFloat(), { up(s.copy(bubbleRadius = it.toInt())) }, valueRange = 2f..24f)
                 PreviewBubbles(s)
+            }
+
+            Group("📂 תיקייה בפתיחת האפליקציה") {
+                Text("איזו רשימה תוצג כשפותחים את האפליקציה", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                val opts = listOf("all" to "הכל", "unread" to "לא נקראו") +
+                    Category.entries.map { "cat:" + it.name to (it.emoji + " " + it.label) } +
+                    Store.folders.map { "f:" + it.id to (it.emoji + " " + it.name) }
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    opts.forEach { (k, l) -> Choice(l, s.defaultTab == k) { up(s.copy(defaultTab = k)) } }
+                }
             }
 
             Group("📋 רשימת השיחות") {

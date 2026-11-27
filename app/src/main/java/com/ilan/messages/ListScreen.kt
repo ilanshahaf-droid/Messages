@@ -394,6 +394,7 @@ fun FolderDialog(folder: Folder?, onDismiss: () -> Unit) {
 /** List-screen state that must survive opening a conversation. */
 class ListUi {
     val list = androidx.compose.foundation.lazy.LazyListState()
-    val tab = mutableStateOf("all")
+    val tab = mutableStateOf(Store.settings.defaultTab.let { t ->
+        if (t.startsWith("f:") && Store.folders.none { "f:" + it.id == t }) "all" else t })
     val q = mutableStateOf("")
 }

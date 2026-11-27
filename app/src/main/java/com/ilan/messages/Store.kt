@@ -32,7 +32,8 @@ data class Settings(
     val notifySpam: Boolean = false,
     val swipeHint: Boolean = true,
     val myBubble: Long = 0L,           // 0 = light tint of the accent colour (WhatsApp style)
-    val pattern: Boolean = true        // doodle wallpaper in conversations
+    val pattern: Boolean = true,       // doodle wallpaper in conversations
+    val defaultTab: String = "all"     // folder/filter shown when the app opens
 )
 
 /** App-wide state (folders, category overrides, design settings), persisted in SharedPreferences. */
@@ -88,7 +89,8 @@ object Store {
                 notifySpam = o.optBoolean("notifySpam", d.notifySpam),
                 swipeHint = o.optBoolean("swipeHint", d.swipeHint),
                 myBubble = o.optLong("myBubble", d.myBubble),
-                pattern = o.optBoolean("pattern", d.pattern)
+                pattern = o.optBoolean("pattern", d.pattern),
+                defaultTab = o.optString("defaultTab", d.defaultTab)
             ).let { st ->
                 // v1.2: switch from the old blue look to the WhatsApp look once
                 if (o.optInt("uiVer", 1) < 2) st.copy(accent = d.accent, myBubble = 0L, chatBg = 0L, bubbleRadius = d.bubbleRadius) else st
@@ -111,7 +113,7 @@ object Store {
             .put("bubbleRadius", s.bubbleRadius).put("chatBg", s.chatBg).put("compactList", s.compactList)
             .put("showAvatars", s.showAvatars).put("showCategoryChips", s.showCategoryChips)
             .put("autoCopyCodes", s.autoCopyCodes).put("notifyPromo", s.notifyPromo).put("notifySpam", s.notifySpam)
-            .put("swipeHint", s.swipeHint).put("myBubble", s.myBubble).put("pattern", s.pattern).put("uiVer", 2).toString()).apply()
+            .put("swipeHint", s.swipeHint).put("myBubble", s.myBubble).put("pattern", s.pattern).put("defaultTab", s.defaultTab).put("uiVer", 2).toString()).apply()
     }
 
     fun addFolder(name: String, emoji: String) {
@@ -122,6 +124,7 @@ object Store {
     }
     fun deleteFolder(id: String) {
         folders = folders.filter { it.id != id }
+        if (settings.defaultTab == "f:$id") updateSettings(settings.copy(defaultTab = "all"))
         threadFolders = threadFolders.mapValues { it.value - id }; saveFolders()
     }
     fun moveFolder(id: String, delta: Int) {
