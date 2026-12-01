@@ -5,26 +5,36 @@ object Otp {
         "קוד", "סיסמ", "אימות", "אישור כניסה", "סיסמה חד", "code", "otp", "pin", "verification",
         "passcode", "password", "one-time", "מספר זיהוי", "לאימות", "להתחברות", "כניסה"
     )
-    private val codeRe = Regex("(?<![A-Za-z\\d/.:,₪$@-])(\\d{3}[- ]\\d{3}|[A-Za-z]{0,4}\\d{4,8}[A-Za-z]{0,4})(?![A-Za-z\\d/.:,%₪$@])")
+    // a code is not next to * (star numbers like *2638 are phone numbers); a full stop after a code is fine
+    private val codeRe = Regex("(?<![A-Za-z\\d/:,₪$@*-]|\\d\\.)(\\d{3}[- ]\\d{3}|[A-Za-z]{0,4}\\d{4,8}[A-Za-z]{0,4})(?![A-Za-z\\d/:,%₪$@*]|\\.\\d)")
     private val gRe = Regex("\\b[A-Z]{1,3}-(\\d{4,8})\\b")
+    // words that mean the number right after them is a phone number, not a code
+    private val phoneWords = listOf("טלפון", "לטלפון", "חייג", "חיוג", "התקשר", "מוקד", "שירות לקוחות", "phone", "call", "tel")
 
     /** Returns a one-time code found in the message, or null. */
     fun find(body: String?): String? {
         if (body.isNullOrBlank()) return null
         val low = body.lowercase()
         gRe.find(body)?.let { return it.groupValues[1] }
-        if (keywords.none { low.contains(it) }) return null
-        // prefer the number closest to a keyword
-        val kwPos = keywords.mapNotNull { k -> low.indexOf(k).takeIf { it >= 0 } }
+        // every place a keyword appears (start, end)
+        val kws = keywords.flatMap { k -> Regex(Regex.escape(k)).findAll(low).map { it.range.first to it.range.last + 1 }.toList() }
+        if (kws.isEmpty()) return null
         val matches = codeRe.findAll(body).filter { m ->
             val v = m.value.replace("-", "").replace(" ", "")
             val digits = v.filter { it.isDigit() }
-            // skip things that look like years or phone numbers
+            val before = low.substring(maxOf(0, m.range.first - 18), m.range.first)
+            // skip years, phone numbers and numbers right after "call/phone"
             !(v == digits && digits.length == 4 && digits.startsWith("20") && digits.toInt() in 2000..2099) &&
-                !(digits.startsWith("05") && digits.length >= 9) && !(digits.startsWith("972") && digits.length >= 11)
+                !(digits.startsWith("05") && digits.length >= 9) && !(digits.startsWith("0") && digits.length >= 9) &&
+                !(digits.startsWith("972") && digits.length >= 11) &&
+                phoneWords.none { before.contains(it) } && !before.trimEnd().endsWith("*")
         }.toList()
         if (matches.isEmpty()) return null
-        val best = matches.minByOrNull { m -> kwPos.minOf { kotlin.math.abs(it - m.range.first) } } ?: return null
+        // the code usually comes right AFTER a keyword ("קוד האימות הינו 12345"); numbers before a keyword score worse
+        fun score(m: MatchResult): Int = kws.minOf { (ks, ke) ->
+            if (m.range.first >= ke) m.range.first - ke else (ks - m.range.last) * 3 + 60
+        }
+        val best = matches.minByOrNull { score(it) } ?: return null
         return best.value.replace("-", "").replace(" ", "")
     }
 }
