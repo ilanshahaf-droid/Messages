@@ -5,8 +5,8 @@ object Otp {
         "קוד", "סיסמ", "אימות", "אישור כניסה", "סיסמה חד", "code", "otp", "pin", "verification",
         "passcode", "password", "one-time", "מספר זיהוי", "לאימות", "להתחברות", "כניסה"
     )
-    // a code is not next to * (star numbers like *2638 are phone numbers); a full stop after a code is fine
-    private val codeRe = Regex("(?<![A-Za-z\\d/:,₪$@*-]|\\d\\.)(\\d{3}[- ]\\d{3}|[A-Za-z]{0,4}\\d{4,8}[A-Za-z]{0,4})(?![A-Za-z\\d/:,%₪$@*]|\\.\\d)")
+    // a code is not next to * (star numbers like *2638 are phone numbers); a full stop or comma after a code is fine
+    private val codeRe = Regex("(?<![A-Za-z\\d/:₪$@*-]|\\d[.,])(\\d{3}[- ]\\d{3}|[A-Za-z]{0,4}\\d{4,8}[A-Za-z]{0,4})(?![A-Za-z\\d/:%₪$@*]|[.,]\\d)")
     private val gRe = Regex("\\b[A-Z]{1,3}-(\\d{4,8})\\b")
     // words that mean the number right after them is a phone number, not a code
     private val phoneWords = listOf("טלפון", "לטלפון", "חייג", "חיוג", "התקשר", "מוקד", "שירות לקוחות", "phone", "call", "tel")
