@@ -193,6 +193,9 @@ fun AppRoot(act: MainActivity, screenState: androidx.compose.runtime.MutableStat
     val ov = Store.overrides
     LaunchedEffect(ver, ov) {
         isDefault = SmsRepo.isDefault(ctx)
+        // 1) new messages since the saved list, in a fraction of a second
+        withContext(Dispatchers.IO) { SmsRepo.quickRefresh(ctx) }?.let { threads = it; loaded = true }
+        // 2) full, exact reload (read state, deletions, groups) in the background
         threads = withContext(Dispatchers.IO) { SmsRepo.loadThreads(ctx) }
         isDefault = SmsRepo.isDefault(ctx)
         loaded = true

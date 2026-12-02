@@ -184,6 +184,62 @@ object SmsRepo {
         } catch (_: Exception) { }
     }
 
+    /**
+     * Fast update: reads only messages newer than the saved list and merges them in
+     * (takes a fraction of a second, so a new message shows up right away when the app opens).
+     */
+    fun quickRefresh(ctx: Context): List<ThreadInfo>? {
+        val base = cachedThreads(ctx).takeIf { it.isNotEmpty() } ?: return null
+        if (!has(ctx, Manifest.permission.READ_SMS)) return null
+        val since = base.maxOf { it.date }
+        val map = LinkedHashMap<Long, ThreadInfo>().apply { base.forEach { put(it.id, it) } }
+        var changed = false
+        fun merge(tid: Long, address: String?, text: String, date: Long, incoming: Boolean, unread: Boolean) {
+            val old = map[tid]
+            val addr = old?.address ?: address ?: return
+            val name = old?.name ?: contactName(ctx, addr)
+            val inBody = if (incoming && (old == null || date >= old.lastIncomingDate)) text else old?.lastIncomingBody
+            val out = (old?.hasOutgoing ?: false) || !incoming
+            val newer = old == null || date >= old.date
+            map[tid] = ThreadInfo(tid, addr, name,
+                if (newer) text else old!!.snippet, if (newer) date else old!!.date,
+                if (newer) (if (incoming) Telephony.Sms.MESSAGE_TYPE_INBOX else Telephony.Sms.MESSAGE_TYPE_SENT) else old!!.lastType,
+                (old?.unread ?: 0) + (if (unread) 1 else 0), inBody,
+                if (incoming && (old == null || date >= old.lastIncomingDate)) date else old?.lastIncomingDate ?: 0L, out,
+                if ((old?.recipients?.size ?: 1) > 1) Category.PERSONAL else Classifier.classify(addr, inBody, name != null, out),
+                old?.recipients ?: listOf(addr), old?.names ?: listOf(name ?: addr), old?.photo ?: photoFor(ctx, addr))
+            changed = true
+        }
+        try {
+            ctx.contentResolver.query(Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.READ, Telephony.Sms.TYPE),
+                Telephony.Sms.DATE + ">?", arrayOf(since.toString()), Telephony.Sms.DATE + " ASC")?.use { c ->
+                while (c.moveToNext()) {
+                    val inc = c.getInt(5) == Telephony.Sms.MESSAGE_TYPE_INBOX
+                    merge(c.getLong(0), c.getString(1), c.getString(2) ?: "", c.getLong(3), inc, inc && c.getInt(4) == 0)
+                }
+            }
+        } catch (_: Exception) { }
+        try {
+            ctx.contentResolver.query(Telephony.Mms.CONTENT_URI,
+                arrayOf(Telephony.Mms._ID, Telephony.Mms.THREAD_ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX, Telephony.Mms.READ),
+                Telephony.Mms.DATE + ">? AND " + Telephony.Mms.MESSAGE_BOX + "!=" + Telephony.Mms.MESSAGE_BOX_DRAFTS,
+                arrayOf((since / 1000).toString()), Telephony.Mms.DATE + " ASC")?.use { c ->
+                while (c.moveToNext()) {
+                    val date = c.getLong(2) * 1000
+                    if (date <= since) continue
+                    val (text, parts) = Mms.parts(ctx, c.getLong(0))
+                    val snip = listOfNotNull(if (parts.any { it.isImage }) "📷 תמונה" else if (parts.isNotEmpty()) "📎 קובץ" else null,
+                        text.ifBlank { null }).joinToString(" ").ifBlank { "MMS" }
+                    val inc = c.getInt(3) == Telephony.Mms.MESSAGE_BOX_INBOX
+                    merge(c.getLong(1), if (inc) Mms.sender(ctx, c.getLong(0)) else null, snip, date, inc, inc && c.getInt(4) == 0)
+                }
+            }
+        } catch (_: Exception) { }
+        if (!changed) return null
+        return map.values.sortedByDescending { it.date }.also { cached = it }
+    }
+
     fun loadThreads(ctx: Context): List<ThreadInfo> {
         if (!has(ctx, Manifest.permission.READ_SMS)) return emptyList()
         ensureContacts(ctx)
