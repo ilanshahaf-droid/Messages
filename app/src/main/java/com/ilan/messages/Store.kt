@@ -36,7 +36,11 @@ data class Settings(
     val swipeHint: Boolean = true,
     val myBubble: Long = 0L,           // 0 = light tint of the accent colour (WhatsApp style)
     val pattern: Boolean = true,       // doodle wallpaper in conversations
-    val defaultTab: String = "all"     // folder/filter shown when the app opens
+    val defaultTab: String = "all",    // folder/filter shown when the app opens
+    val popupEnabled: Boolean = true,  // our own WhatsApp-style popup window
+    val popupFor: Int = 0,             // 0 = all important messages, 1 = only contacts and codes
+    val popupSeconds: Int = 15,
+    val quickReplies: String = "👍|כן, אני בדרך|אחזור אליך בהקדם|❤️|תודה!"
 )
 
 /** App-wide state (folders, category overrides, design settings), persisted in SharedPreferences. */
@@ -70,6 +74,14 @@ object Store {
         pinned = sp.getString("pinned", null)?.let { j ->
             val o = JSONObject(j); o.keys().asSequence().associate { it.toLong() to o.getString(it) }
         } ?: emptyMap()
+    }
+
+    // conversations muted until a time (from the popup's "mute for an hour")
+    private val muted = HashMap<Long, Long>()
+    fun mute(threadId: Long, ms: Long) { muted[threadId] = System.currentTimeMillis() + ms; sp.edit().putLong("mute_$threadId", muted[threadId]!!).apply() }
+    fun isMuted(threadId: Long): Boolean {
+        val until = muted[threadId] ?: sp.getLong("mute_$threadId", 0L).also { muted[threadId] = it }
+        return until > System.currentTimeMillis()
     }
 
     fun togglePinThread(threadId: Long) {
@@ -125,7 +137,11 @@ object Store {
                 swipeHint = o.optBoolean("swipeHint", d.swipeHint),
                 myBubble = o.optLong("myBubble", d.myBubble),
                 pattern = o.optBoolean("pattern", d.pattern),
-                defaultTab = o.optString("defaultTab", d.defaultTab)
+                defaultTab = o.optString("defaultTab", d.defaultTab),
+                popupEnabled = o.optBoolean("popupEnabled", d.popupEnabled),
+                popupFor = o.optInt("popupFor", d.popupFor),
+                popupSeconds = o.optInt("popupSeconds", d.popupSeconds),
+                quickReplies = o.optString("quickReplies", d.quickReplies)
             ).let { st ->
                 // v1.2: switch from the old blue look to the WhatsApp look once
                 if (o.optInt("uiVer", 1) < 2) st.copy(accent = d.accent, myBubble = 0L, chatBg = 0L, bubbleRadius = d.bubbleRadius) else st
@@ -148,7 +164,8 @@ object Store {
             .put("bubbleRadius", s.bubbleRadius).put("chatBg", s.chatBg).put("compactList", s.compactList)
             .put("showAvatars", s.showAvatars).put("showCategoryChips", s.showCategoryChips)
             .put("autoCopyCodes", s.autoCopyCodes).put("notifyPromo", s.notifyPromo).put("notifySpam", s.notifySpam)
-            .put("swipeHint", s.swipeHint).put("myBubble", s.myBubble).put("pattern", s.pattern).put("defaultTab", s.defaultTab).put("uiVer", 2).toString()).apply()
+            .put("swipeHint", s.swipeHint).put("myBubble", s.myBubble).put("pattern", s.pattern).put("defaultTab", s.defaultTab).put("popupEnabled", s.popupEnabled).put("popupFor", s.popupFor)
+            .put("popupSeconds", s.popupSeconds).put("quickReplies", s.quickReplies).put("uiVer", 2).toString()).apply()
     }
 
     fun addFolder(name: String, emoji: String) {

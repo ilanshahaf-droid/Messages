@@ -85,6 +85,9 @@ class MainActivity : ComponentActivity() {
         setContent { AppRoot(this, screen, pendingThread) }
     }
 
+    override fun onResume() { super.onResume(); Popup.appVisible = true; Popup.dismiss() }
+    override fun onPause() { super.onPause(); Popup.appVisible = false }
+
     override fun onStart() {
         super.onStart()
         try { contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, observer) } catch (_: Exception) { }

@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,6 +115,59 @@ fun SettingsScreen(isDefault: Boolean, onRequestDefault: () -> Unit, onBack: () 
                 Toggle("הצג תמונות/אותיות של אנשי קשר", s.showAvatars) { up(s.copy(showAvatars = it)) }
                 Toggle("הצג תווית סוג (קוד / פרסום / ספאם)", s.showCategoryChips) { up(s.copy(showCategoryChips = it)) }
                 Toggle("הצג פס מעבר בין שיחות בהחלקה", s.swipeHint) { up(s.copy(swipeHint = it)) }
+            }
+
+            Group("💬 חלון קופץ להודעה חדשה") {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                Store.version // re-check the permission when coming back from system settings
+                val can = Popup.canDraw(ctx)
+                if (!can) {
+                    Text("כדי שהחלון יופיע מעל כל מסך, צריך לאשר לאפליקציה \"הצגה מעל אפליקציות אחרות\".", fontSize = 14.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Button(onClick = { try { ctx.startActivity(Popup.permissionIntent(ctx)) } catch (_: Exception) { } }) { Text("אשר הרשאה") }
+                    Spacer(Modifier.height(6.dp))
+                }
+                Toggle("הצג חלון קופץ בסגנון וואטסאפ", s.popupEnabled) { up(s.copy(popupEnabled = it)) }
+                if (s.popupEnabled) {
+                    Label("להציג חלון עבור")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Choice("כל ההודעות החשובות", s.popupFor == 0) { up(s.copy(popupFor = 0)) }
+                        Choice("רק אנשי קשר וקודים", s.popupFor == 1) { up(s.copy(popupFor = 1)) }
+                    }
+                    Label("החלון נסגר לבד אחרי: " + s.popupSeconds + " שניות")
+                    Slider(s.popupSeconds.toFloat(), { up(s.copy(popupSeconds = (Math.round(it / 5f) * 5).coerceIn(5, 60))) }, valueRange = 5f..60f)
+                    Label("תשובות מהירות (שורה לכל תשובה)")
+                    var qr by remember { mutableStateOf(s.quickReplies.replace("|", "\n")) }
+                    androidx.compose.material3.OutlinedTextField(qr, { qr = it
+                        up(Store.settings.copy(quickReplies = it.split("\n").map { l -> l.trim() }.filter { l -> l.isNotEmpty() }.joinToString("|")))
+                    }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 6)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(enabled = can, onClick = {
+                        Popup.show(ctx, PopupData(-1, "0501234567", "דוגמה", "כך ייראה החלון כשתגיע הודעה חדשה 🙂", null, false))
+                    }) { Text("הצג חלון לדוגמה") }
+                    Text("כשהמסך נעול מופיעה התראה רגילה (חלון מעל אפליקציות לא יכול להופיע במסך הנעילה). כשהחלון שלנו מופיע, לא יופיע באנר נוסף של המערכת.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // other messaging apps that might still pop up their own banners
+                val others = listOf("com.samsung.android.messaging" to "הודעות של סמסונג", "com.google.android.apps.messaging" to "Google Messages",
+                    "com.truecaller" to "Truecaller").filter { (pkg, _) ->
+                    try { ctx.packageManager.getApplicationInfo(pkg, 0); true } catch (_: Exception) { false }
+                }
+                if (others.isNotEmpty()) {
+                    androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    Text("כדי שרק החלון של האפליקציה הזו ייפתח, כבה את ההתראות של אפליקציות ההודעות האחרות:", fontSize = 14.sp)
+                    others.forEach { (pkg, name) ->
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(name, Modifier.weight(1f), fontSize = 15.sp)
+                            OutlinedButton(onClick = {
+                                try {
+                                    ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                } catch (_: Exception) { }
+                            }) { Text("כבה התראות") }
+                        }
+                    }
+                }
             }
 
             Group("🔑 קודים והתראות") {

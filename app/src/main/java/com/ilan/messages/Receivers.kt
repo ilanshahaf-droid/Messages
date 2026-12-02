@@ -34,6 +34,8 @@ object Notif {
     const val CH_MAIN = "messages"
     const val CH_CODES = "codes"
     const val CH_QUIET = "quiet"
+    /** used when our own popup is shown: sound and vibration, but no system banner (so only one window pops up) */
+    const val CH_POPUP = "messages_with_popup"
     const val KEY_REPLY = "reply_text"
 
     fun ensure(ctx: Context) {
@@ -41,6 +43,7 @@ object Notif {
         nm.createNotificationChannel(NotificationChannel(CH_MAIN, "הודעות", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_CODES, "קודי אימות", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_QUIET, "פרסום וספאם (שקט)", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH_POPUP, "הודעות עם חלון קופץ (בלי באנר מערכת)", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     private fun circle(b: android.graphics.Bitmap): android.graphics.Bitmap {
@@ -63,7 +66,10 @@ object Notif {
         val s = Store.settings
         if (cat == Category.SPAM && !s.notifySpam) return
         val quiet = cat == Category.PROMO && !s.notifyPromo
-        val ch = when { code != null -> CH_CODES; quiet -> CH_QUIET; else -> CH_MAIN }
+        val muted = Store.isMuted(threadId)
+        val popup = !quiet && !muted && Popup.shouldShow(ctx, threadId, cat, code)
+        val ch = when { muted -> CH_QUIET; popup -> CH_POPUP; code != null -> CH_CODES; quiet -> CH_QUIET; else -> CH_MAIN }
+        if (popup) Popup.show(ctx, PopupData(threadId, address, title, body, code, copied))
         val req = nid(threadId)
         val open = PendingIntent.getActivity(ctx, req,
             Intent(ctx, MainActivity::class.java).putExtra("thread", threadId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
@@ -79,7 +85,7 @@ object Notif {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setLargeIcon(avatar?.let { circle(it) })
             .setColor(s.accent.toInt())
-            .setPriority(if (quiet) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+            .setPriority(when { quiet || muted -> NotificationCompat.PRIORITY_LOW; popup -> NotificationCompat.PRIORITY_DEFAULT; else -> NotificationCompat.PRIORITY_HIGH })
         if (code != null) {
             val copy = PendingIntent.getBroadcast(ctx, req + 1,
                 Intent(ctx, ActionReceiver::class.java).setAction("copy").putExtra("code", code).putExtra("thread", threadId),
