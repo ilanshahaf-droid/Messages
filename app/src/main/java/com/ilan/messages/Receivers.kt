@@ -50,10 +50,11 @@ object Notif {
         nm.createNotificationChannel(NotificationChannel(CH_QUIET, "פרסום וספאם (שקט)", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_POPUP, "הודעות עם חלון קופץ (בלי באנר מערכת)", NotificationManager.IMPORTANCE_DEFAULT))
         // the same channels without a mark on the app icon (badge on/off cannot change after a channel is created)
-        listOf(CH_MAIN to ("הודעות", NotificationManager.IMPORTANCE_HIGH), CH_CODES to ("קודי אימות", NotificationManager.IMPORTANCE_HIGH),
-            CH_QUIET to ("פרסום וספאם (שקט)", NotificationManager.IMPORTANCE_LOW),
-            CH_POPUP to ("הודעות עם חלון קופץ (בלי באנר מערכת)", NotificationManager.IMPORTANCE_DEFAULT)).forEach { (id, v) ->
-            nm.createNotificationChannel(NotificationChannel(id + NO_BADGE, v.first + " – בלי סימון על הסמל", v.second).apply { setShowBadge(false) })
+        listOf(Triple(CH_MAIN, "הודעות", NotificationManager.IMPORTANCE_HIGH),
+            Triple(CH_CODES, "קודי אימות", NotificationManager.IMPORTANCE_HIGH),
+            Triple(CH_QUIET, "פרסום וספאם (שקט)", NotificationManager.IMPORTANCE_LOW),
+            Triple(CH_POPUP, "הודעות עם חלון קופץ (בלי באנר מערכת)", NotificationManager.IMPORTANCE_DEFAULT)).forEach { (id, name, imp) ->
+            nm.createNotificationChannel(NotificationChannel(id + NO_BADGE, "$name – בלי סימון על הסמל", imp).apply { setShowBadge(false) })
         }
     }
 
