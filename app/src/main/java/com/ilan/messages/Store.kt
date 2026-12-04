@@ -40,8 +40,11 @@ data class Settings(
     val popupEnabled: Boolean = true,  // our own WhatsApp-style popup window
     val popupFor: Int = 0,             // 0 = all important messages, 1 = only contacts and codes
     val popupSeconds: Int = 15,
-    val quickReplies: String = "👍|כן, אני בדרך|אחזור אליך בהקדם|❤️|תודה!"
-)
+    val quickReplies: String = "👍|כן, אני בדרך|אחזור אליך בהקדם|❤️|תודה!",
+    val badgeCats: String = "PERSONAL,CODE"   // categories whose new messages show on the app icon
+) {
+    fun badges(c: Category) = c.name in badgeCats.split(",")
+}
 
 /** App-wide state (folders, category overrides, design settings), persisted in SharedPreferences. */
 object Store {
@@ -141,7 +144,8 @@ object Store {
                 popupEnabled = o.optBoolean("popupEnabled", d.popupEnabled),
                 popupFor = o.optInt("popupFor", d.popupFor),
                 popupSeconds = o.optInt("popupSeconds", d.popupSeconds),
-                quickReplies = o.optString("quickReplies", d.quickReplies)
+                quickReplies = o.optString("quickReplies", d.quickReplies),
+                badgeCats = o.optString("badgeCats", d.badgeCats)
             ).let { st ->
                 // v1.2: switch from the old blue look to the WhatsApp look once
                 if (o.optInt("uiVer", 1) < 2) st.copy(accent = d.accent, myBubble = 0L, chatBg = 0L, bubbleRadius = d.bubbleRadius) else st
@@ -165,7 +169,7 @@ object Store {
             .put("showAvatars", s.showAvatars).put("showCategoryChips", s.showCategoryChips)
             .put("autoCopyCodes", s.autoCopyCodes).put("notifyPromo", s.notifyPromo).put("notifySpam", s.notifySpam)
             .put("swipeHint", s.swipeHint).put("myBubble", s.myBubble).put("pattern", s.pattern).put("defaultTab", s.defaultTab).put("popupEnabled", s.popupEnabled).put("popupFor", s.popupFor)
-            .put("popupSeconds", s.popupSeconds).put("quickReplies", s.quickReplies).put("uiVer", 2).toString()).apply()
+            .put("popupSeconds", s.popupSeconds).put("quickReplies", s.quickReplies).put("badgeCats", s.badgeCats).put("uiVer", 2).toString()).apply()
     }
 
     fun addFolder(name: String, emoji: String) {

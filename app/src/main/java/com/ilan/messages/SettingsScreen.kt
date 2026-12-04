@@ -170,6 +170,23 @@ fun SettingsScreen(isDefault: Boolean, onRequestDefault: () -> Unit, onBack: () 
                 }
             }
 
+            Group("🔴 סימון על סמל האפליקציה") {
+                Text("הודעות חדשות מאילו סוגים יוצגו כמספר/נקודה על סמל האפליקציה במסך הבית", fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                val chosen = s.badgeCats.split(",").filter { it.isNotEmpty() }.toSet()
+                Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Category.entries.forEach { c ->
+                        val on = c.name in chosen
+                        Choice((if (on) "✓ " else "") + c.emoji + " " + c.label, on) {
+                            up(s.copy(badgeCats = (if (on) chosen - c.name else chosen + c.name).joinToString(",")))
+                        }
+                    }
+                }
+                Text("אפשר לבחור כמה סוגים. השינוי חל על הודעות שיגיעו מעכשיו. אם מופיעה נקודה ולא מספר: הגדרות הטלפון ← התראות ← סמלי אפליקציה ← הצג מספר.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            }
+
             Group("🔑 קודים והתראות") {
                 Toggle("העתק אוטומטית כל קוד שמגיע", s.autoCopyCodes) { up(s.copy(autoCopyCodes = it)) }
                 Toggle("התראה עם צליל על הודעות פרסום", s.notifyPromo) { up(s.copy(notifyPromo = it)) }

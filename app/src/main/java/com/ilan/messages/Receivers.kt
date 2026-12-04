@@ -36,6 +36,11 @@ object Notif {
     const val CH_QUIET = "quiet"
     /** used when our own popup is shown: sound and vibration, but no system banner (so only one window pops up) */
     const val CH_POPUP = "messages_with_popup"
+    const val NO_BADGE = "_nobadge"
+
+    /** Unread messages (in the categories chosen in settings) for the number on the app icon. */
+    fun badgeCount(extra: Int): Int =
+        (SmsRepo.cached ?: emptyList()).filter { Store.settings.badges(it.category) }.sumOf { it.unread } + extra
     const val KEY_REPLY = "reply_text"
 
     fun ensure(ctx: Context) {
@@ -44,6 +49,12 @@ object Notif {
         nm.createNotificationChannel(NotificationChannel(CH_CODES, "קודי אימות", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_QUIET, "פרסום וספאם (שקט)", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_POPUP, "הודעות עם חלון קופץ (בלי באנר מערכת)", NotificationManager.IMPORTANCE_DEFAULT))
+        // the same channels without a mark on the app icon (badge on/off cannot change after a channel is created)
+        listOf(CH_MAIN to ("הודעות", NotificationManager.IMPORTANCE_HIGH), CH_CODES to ("קודי אימות", NotificationManager.IMPORTANCE_HIGH),
+            CH_QUIET to ("פרסום וספאם (שקט)", NotificationManager.IMPORTANCE_LOW),
+            CH_POPUP to ("הודעות עם חלון קופץ (בלי באנר מערכת)", NotificationManager.IMPORTANCE_DEFAULT)).forEach { (id, v) ->
+            nm.createNotificationChannel(NotificationChannel(id + NO_BADGE, v.first + " – בלי סימון על הסמל", v.second).apply { setShowBadge(false) })
+        }
     }
 
     private fun circle(b: android.graphics.Bitmap): android.graphics.Bitmap {
@@ -68,7 +79,9 @@ object Notif {
         val quiet = cat == Category.PROMO && !s.notifyPromo
         val muted = Store.isMuted(threadId)
         val popup = !quiet && !muted && Popup.shouldShow(ctx, threadId, cat, code)
-        val ch = when { muted -> CH_QUIET; popup -> CH_POPUP; code != null -> CH_CODES; quiet -> CH_QUIET; else -> CH_MAIN }
+        val badge = s.badges(if (code != null) Category.CODE else cat)
+        val ch = when { muted -> CH_QUIET; popup -> CH_POPUP; code != null -> CH_CODES; quiet -> CH_QUIET; else -> CH_MAIN } +
+            (if (badge) "" else NO_BADGE)
         if (popup) Popup.show(ctx, PopupData(threadId, address, title, body, code, copied))
         val req = nid(threadId)
         val open = PendingIntent.getActivity(ctx, req,
@@ -83,6 +96,8 @@ object Notif {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setNumber(if (badge) badgeCount(1) else 0)
+            .setBadgeIconType(if (badge) NotificationCompat.BADGE_ICON_SMALL else NotificationCompat.BADGE_ICON_NONE)
             .setLargeIcon(avatar?.let { circle(it) })
             .setColor(s.accent.toInt())
             .setPriority(when { quiet || muted -> NotificationCompat.PRIORITY_LOW; popup -> NotificationCompat.PRIORITY_DEFAULT; else -> NotificationCompat.PRIORITY_HIGH })
