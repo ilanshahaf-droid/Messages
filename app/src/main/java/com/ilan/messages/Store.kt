@@ -197,6 +197,10 @@ object Store {
 
     fun setOverride(address: String, cat: Category?) {
         val k = Classifier.norm(address)
+        val prev = overrides[k]
+        // one spam list with "אנשי הקשר שלי" (phone numbers only)
+        if (cat == Category.SPAM) ContactsBridge.setSpam(address, true)
+        else if (prev == Category.SPAM || ContactsBridge.isSpam(address)) ContactsBridge.setSpam(address, false)
         overrides = if (cat == null) overrides - k else overrides + (k to cat)
         val o = JSONObject(); overrides.forEach { (a, c) -> o.put(a, c.name) }
         sp.edit().putString("ov", o.toString()).apply()

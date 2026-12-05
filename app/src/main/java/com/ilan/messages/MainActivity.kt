@@ -79,13 +79,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Store.init(this)
+        Thread { ContactsBridge.ensure(applicationContext, force = true) }.start()
         Notif.ensure(this)
         askPermissions()
         handleIntent(intent)
         setContent { AppRoot(this, screen, pendingThread) }
     }
 
-    override fun onResume() { super.onResume(); Popup.appVisible = true; Popup.dismiss() }
+    override fun onResume() {
+        super.onResume(); Popup.appVisible = true; Popup.dismiss()
+        Thread { ContactsBridge.ensure(applicationContext) }.start()
+    }
     override fun onPause() { super.onPause(); Popup.appVisible = false }
 
     override fun onStart() {

@@ -150,6 +150,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
 
         val name = SmsRepo.contactName(ctx, address)
         val code = Otp.find(body)
+        ContactsBridge.ensure(ctx)
         val cat = Classifier.classify(address, body, name != null, false).let {
             // a contact who sends a code is still a code message for the notification
             if (code != null && it != Category.SPAM) Category.CODE else it

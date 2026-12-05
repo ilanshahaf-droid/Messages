@@ -66,6 +66,7 @@ object Classifier {
      */
     fun classify(address: String, body: String?, isContact: Boolean, hasOutgoing: Boolean): Category {
         Store.overrides[norm(address)]?.let { return it }
+        if (ContactsBridge.isSpam(address)) return Category.SPAM     // marked as spam in "אנשי הקשר שלי"
         if (isContact || hasOutgoing) return Category.PERSONAL
         val text = body ?: return Category.PERSONAL
         val low = text.lowercase()

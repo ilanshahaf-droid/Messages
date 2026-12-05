@@ -101,13 +101,21 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
     }
 
     LaunchedEffect(curId) { if (curId != null) withContext(Dispatchers.IO) { SmsRepo.markRead(ctx, curId) } }
+    // tags / note from "אנשי הקשר שלי"
+    var info by remember(curId) { mutableStateOf<ContactsBridge.Info?>(null) }
+    LaunchedEffect(curId, cur?.address) {
+        val a = cur?.address
+        info = if (a != null && cur?.isGroup != true) withContext(Dispatchers.IO) { ContactsBridge.info(ctx, a) } else null
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזרה") } },
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable(enabled = cur != null && !cur.isGroup && !Classifier.isAlphaSender(cur.address)) {
+                        cur?.let { ContactsBridge.open(ctx, it.address, info?.lookup) }
+                    }) {
                         if (cur != null) { Avatar(cur, 38); Spacer(Modifier.width(10.dp)) }
                         Column {
                             Text(cur?.title ?: newTitle ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -117,6 +125,12 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
                                 if (ids.size > 1) { if (isNotEmpty()) append(" · "); append("${pager.currentPage + 1} מתוך ${ids.size}") }
                             }
                             if (sub.isNotEmpty()) Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            info?.let { inf ->
+                                val line = listOfNotNull(if (inf.spam) "⚠️ ספאם" else null, inf.tags.takeIf { it.isNotEmpty() }?.joinToString(" · ") { "🏷️ $it" },
+                                    inf.note.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() }).joinToString("  ")
+                                if (line.isNotBlank()) Text(line, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    color = if (inf.spam) Color(0xFFE5483E) else MaterialTheme.colorScheme.primary)
+                            }
                         }
                     }
                 },

@@ -17,6 +17,7 @@
         <package android:name="com.google.android.apps.messaging" />
         <package android:name="com.samsung.android.messaging" />
         <package android:name="com.truecaller" />
+        <package android:name="com.ilan.contacts" />
     </queries>
 
     <application
