@@ -69,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -464,7 +465,7 @@ fun Bubble(m: Msg, s: Settings, tail: Boolean = true, senderName: String? = null
             if (senderName != null) Text(senderName, color = avatarColor(m.from ?: senderName), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = if (m.parts.isEmpty()) 0.dp else 6.dp, bottom = 2.dp))
             m.parts.forEach { p -> MmsPartView(p, fg, onLong) }
-            if (m.body.isNotEmpty()) Text(ChatSearch.highlight(m.body, query, Color(0xFFFFE066).copy(alpha = 0.85f)), color = fg, fontSize = 16.sp, lineHeight = 22.sp,
+            if (m.body.isNotEmpty()) Text(Links.apply(ChatSearch.highlight(m.body, query, Color(0xFFFFE066).copy(alpha = 0.85f)), if (mine) fg else if (color.luminance() < 0.5f) Color(0xFF8AB4F8) else Color(0xFF1A73E8)), color = fg, fontSize = 16.sp, lineHeight = 22.sp,
                 modifier = Modifier.padding(horizontal = if (m.parts.isEmpty()) 0.dp else 6.dp))
             if (code != null) {
                 Spacer(Modifier.height(6.dp))
