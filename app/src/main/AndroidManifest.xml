@@ -78,6 +78,8 @@
             </intent-filter>
         </service>
 
+        <!-- "אנשי הקשר שלי" sends quick replies through this app (checked by package inside) -->
+        <provider android:name=".SendProvider" android:authorities="com.ilan.messages.send" android:exported="true" />
         <receiver android:name=".SentReceiver" android:exported="false" />
         <receiver android:name=".MmsDownloadedReceiver" android:exported="false" />
         <receiver android:name=".MmsSentReceiver" android:exported="false" />
