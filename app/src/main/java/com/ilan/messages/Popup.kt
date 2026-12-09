@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -135,9 +136,13 @@ object Popup {
             if (view == null) attach(app)
         }
         // recent messages of the conversation, loaded in the background
+        // (read twice: the first read can come before the phone has saved the new message)
         Thread {
-            val recent = try { SmsRepo.loadMessages(app, d.threadId, 4) } catch (_: Exception) { emptyList() }
-            main.post { data.value?.let { if (it.threadId == d.threadId) data.value = it.copy(recent = recent) } }
+            for (wait in longArrayOf(0, 1500)) {
+                if (wait > 0) Thread.sleep(wait)
+                val recent = try { SmsRepo.loadMessages(app, d.threadId, 4) } catch (_: Exception) { emptyList() }
+                main.post { data.value?.let { if (it.threadId == d.threadId && it.stamp == d.stamp) data.value = it.copy(recent = recent) } }
+            }
         }.start()
     }
 
@@ -262,11 +267,19 @@ private fun PopupCard(d: PopupData) {
                 }
             } else {
                 // ---- conversation preview ----
+                // the message that just arrived is always shown, last — even if the phone hadn't saved it yet when the
+                // conversation was read — and the preview opens scrolled to the bottom, so long older messages can't hide it
+                val inbox = android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX
+                val msgs = remember(d.recent, d.body, d.stamp) {
+                    val r = d.recent
+                    val has = r.any { it.incoming && it.body.trim() == d.body.trim() && kotlin.math.abs(it.date - d.stamp) < 10 * 60_000 }
+                    (if (has) r else r + Msg(-1, d.body, d.stamp, inbox)).sortedBy { it.date }.takeLast(3)
+                }
+                val sc = remember(msgs) { androidx.compose.foundation.ScrollState(Int.MAX_VALUE) }
                 Column(Modifier.fillMaxWidth().background(chat.wallpaper).doodles(chat.doodle)
-                    .heightIn(max = 230.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val msgs = d.recent.ifEmpty { listOf(Msg(-1, d.body, d.stamp, android.provider.Telephony.Sms.MESSAGE_TYPE_INBOX)) }
-                    msgs.takeLast(3).forEachIndexed { i, m ->
-                        val prev = msgs.takeLast(3).getOrNull(i - 1)
+                    .heightIn(max = 230.dp).verticalScroll(sc).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    msgs.forEachIndexed { i, m ->
+                        val prev = msgs.getOrNull(i - 1)
                         Bubble(m, Store.settings, tail = prev == null || prev.incoming != m.incoming) {}
                     }
                 }
