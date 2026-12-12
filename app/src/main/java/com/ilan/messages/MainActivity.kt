@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume(); Popup.appVisible = true; Popup.dismiss()
+        if (CardSync.enabled(this) && CardSync.queued(this) > 0) { val app = applicationContext; Thread { try { CardSync.flush(app) } catch (_: Exception) { } }.start() }
         Thread { ContactsBridge.ensure(applicationContext) }.start()
     }
     override fun onPause() { super.onPause(); Popup.appVisible = false }

@@ -1,0 +1,152 @@
+package com.ilan.messages
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.provider.Telephony
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Calendar
+
+/**
+ * Isracard "transaction approved" texts -> the budget app ("מנהל התקציב שלי").
+ * The text is parsed here; only the parsed fields (+ the original text) go to the user's own Supabase
+ * inbox through a key-protected function. The budget app shows them for approval before anything is added.
+ */
+object CardSync {
+    private const val BASE = "https://pznpibrlcbjpcoxagxns.supabase.co"
+    private const val ANON = "sb_publishable_PdsDUQ0Sy5if_s3p5EKbJA_E_HDfTwN"
+
+    data class Item(val smsKey: String, val kind: String, val card: String, val date: String,
+                    val amount: Double?, val currency: String, val merchant: String, val raw: String) {
+        fun toJson(): JSONObject = JSONObject().put("sms_key", smsKey).put("kind", kind).put("card", card)
+            .put("tx_date", date).put("amount", amount ?: JSONObject.NULL).put("currency", currency)
+            .put("merchant", merchant).put("raw", raw)
+    }
+
+    private val PURCHASE = Regex("""בכרטיסך(?:\s+המסתיים)?\s*(?:ב-?)?\s*-?\s*(\d{4})\s*,?\s*אושרה\s+עסקה\s+ב-?\s*\(?(\d{1,2}/\d{1,2}(?:/\d{2,4})?)\)?\s+בסך\s+\(?([\d,]*\.?\d+)\)?\s*(ש"ח|ש״ח|₪|[A-Za-z]{3})\s+ב([\s\S]+)""")
+    private val STANDING = Regex("""הוראת\s+קבע""")
+    private val STANDING_CARD = Regex("""בספרות\s+(\d{4})""")
+    private val STANDING_MERCHANT = Regex("""מבית\s+עסק\s+([\s\S]+?)\.\s*(?:למידע|\n|$)""")
+    private val ANY_CARD = Regex("""(?:בכרטיסך|בספרות)\D{0,20}(\d{4})""")
+
+    private fun ymd(y: Int, m: Int, d: Int) = "%04d-%02d-%02d".format(y, m, d)
+
+    /** The text has no year ("09/12"): take the year of the message, or the year before if that would be in the future. */
+    private fun resolveDate(dm: String, sentMs: Long): String {
+        val p = dm.split("/")
+        val d = p[0].toInt(); val m = p[1].toInt()
+        val c = Calendar.getInstance().apply { timeInMillis = sentMs }
+        if (p.size >= 3) { val y = p[2].toInt().let { if (it < 100) 2000 + it else it }; return ymd(y, m, d) }
+        var y = c.get(Calendar.YEAR)
+        val cand = Calendar.getInstance().apply { clear(); set(y, m - 1, d) }
+        if (cand.timeInMillis > sentMs + 3L * 86_400_000) y -= 1
+        return ymd(y, m, d)
+    }
+
+    private fun dateOf(sentMs: Long): String {
+        val c = Calendar.getInstance().apply { timeInMillis = sentMs }
+        return ymd(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+    }
+
+    private fun keyOf(body: String, sentMs: Long) = "s$sentMs|" + (body.hashCode().toLong() and 0xffffffffL).toString(16)
+
+    fun looksLikeCardSms(body: String) = body.contains("ישראכרט") && (body.contains("בכרטיסך") || body.contains("הוראת קבע") || body.contains("בספרות"))
+
+    /** null = not an Isracard card message. Unknown wording is still passed on (kind "other") so nothing is lost silently. */
+    fun parse(body: String, sentMs: Long): Item? {
+        if (!looksLikeCardSms(body)) return null
+        val key = keyOf(body, sentMs)
+        PURCHASE.find(body)?.let { m ->
+            val (card, dm, amt, cur, rest) = m.destructured
+            val merchant = rest.substringBefore("למידע נוסף").trim().trimEnd('.').trim()
+            val currency = if (cur == "ש\"ח" || cur == "ש״ח" || cur == "₪") "ILS" else cur.uppercase()
+            return Item(key, "purchase", card, resolveDate(dm, sentMs), amt.replace(",", "").toDoubleOrNull(), currency, merchant, body.take(900))
+        }
+        if (STANDING.containsMatchIn(body)) {
+            val card = STANDING_CARD.find(body)?.groupValues?.get(1) ?: ANY_CARD.find(body)?.groupValues?.get(1) ?: ""
+            val merchant = STANDING_MERCHANT.find(body)?.groupValues?.get(1)?.trim() ?: ""
+            return Item(key, "standing_order", card, dateOf(sentMs), null, "ILS", merchant, body.take(900))
+        }
+        val card = ANY_CARD.find(body)?.groupValues?.get(1) ?: ""
+        return Item(key, "other", card, dateOf(sentMs), null, "ILS", "", body.take(900))
+    }
+
+    // ------------------------------------------------------------------ settings + queue
+    private lateinit var sp: SharedPreferences
+    private fun prefs(ctx: Context): SharedPreferences {
+        if (!::sp.isInitialized) sp = ctx.applicationContext.getSharedPreferences("cardsync", Context.MODE_PRIVATE)
+        return sp
+    }
+    fun key(ctx: Context) = prefs(ctx).getString("key", "")!!
+    fun setKey(ctx: Context, k: String) { prefs(ctx).edit().putString("key", k.trim()).apply() }
+    fun enabled(ctx: Context) = key(ctx).length >= 32
+    fun status(ctx: Context) = prefs(ctx).getString("status", "")!!
+    private fun setStatus(ctx: Context, s: String) { prefs(ctx).edit().putString("status", s).apply() }
+    fun queued(ctx: Context): Int = try { JSONArray(prefs(ctx).getString("queue", "[]")).length() } catch (_: Exception) { 0 }
+
+    private val lock = Any()
+    private fun enqueue(ctx: Context, items: List<Item>) = synchronized(lock) {
+        val a = try { JSONArray(prefs(ctx).getString("queue", "[]")) } catch (_: Exception) { JSONArray() }
+        val have = (0 until a.length()).map { a.getJSONObject(it).optString("sms_key") }.toSet()
+        items.filter { it.smsKey !in have }.forEach { a.put(it.toJson()) }
+        prefs(ctx).edit().putString("queue", a.toString()).apply()
+    }
+
+    /** Blocking (network): call from a background thread. Returns how many new rows the server accepted, or -1 on failure. */
+    fun flush(ctx: Context): Int {
+        if (!enabled(ctx)) return 0
+        val items = synchronized(lock) { try { JSONArray(prefs(ctx).getString("queue", "[]")) } catch (_: Exception) { JSONArray() } }
+        if (items.length() == 0) return 0
+        return try {
+            val c = URL("$BASE/rest/v1/rpc/card_push").openConnection() as HttpURLConnection
+            try {
+                c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 20000
+                c.setRequestProperty("apikey", ANON); c.setRequestProperty("Authorization", "Bearer $ANON")
+                c.setRequestProperty("Content-Type", "application/json")
+                c.doOutput = true
+                c.outputStream.use { it.write(JSONObject().put("p_key", key(ctx)).put("p_items", items).toString().toByteArray(Charsets.UTF_8)) }
+                val code = c.responseCode
+                val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                if (code in 200..299) {
+                    synchronized(lock) { prefs(ctx).edit().putString("queue", "[]").apply() }
+                    val n = text.trim().toIntOrNull() ?: 0
+                    setStatus(ctx, "נשלח בהצלחה (${items.length()} הודעות, $n חדשות) · " + java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
+                    n
+                } else {
+                    setStatus(ctx, if (text.contains("unknown key") || text.contains("bad key")) "המפתח לא מוכר — העתק אותו מחדש מהגדרות התקציב" else "השליחה נכשלה ($code) — תנסה שוב אוטומטית")
+                    -1
+                }
+            } finally { c.disconnect() }
+        } catch (_: Exception) { setStatus(ctx, "אין חיבור — ההודעות ישלחו כשיהיה חיבור"); -1 }
+    }
+
+    /** From the SMS receiver (already off the main thread). */
+    fun onIncoming(ctx: Context, body: String, sentMs: Long) {
+        if (!enabled(ctx)) return
+        val it = parse(body, sentMs) ?: return
+        enqueue(ctx, listOf(it))
+        flush(ctx)
+    }
+
+    /** Reads Isracard texts already in the inbox (last [days] days) and queues them. The server ignores ones it already has. */
+    fun backfill(ctx: Context, days: Int): Int {
+        if (!enabled(ctx)) return 0
+        val since = System.currentTimeMillis() - days * 86_400_000L
+        val items = ArrayList<Item>()
+        try {
+            ctx.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI, arrayOf(Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.DATE_SENT),
+                "${Telephony.Sms.DATE} >= ? AND ${Telephony.Sms.BODY} LIKE ?", arrayOf(since.toString(), "%ישראכרט%"), "${Telephony.Sms.DATE} ASC")?.use { c ->
+                while (c.moveToNext()) {
+                    val body = c.getString(0) ?: continue
+                    val sent = c.getLong(2).takeIf { it > 0 } ?: c.getLong(1)
+                    parse(body, sent)?.let { items.add(it) }
+                }
+            }
+        } catch (_: Exception) { }
+        enqueue(ctx, items)
+        flush(ctx)
+        return items.size
+    }
+}
