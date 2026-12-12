@@ -16,7 +16,7 @@ import java.util.Calendar
  */
 object CardSync {
     private const val BASE = "https://pznpibrlcbjpcoxagxns.supabase.co"
-    private const val ANON = "sb_publishable_PdsDUQ0Sy5if_s3p5EKbJA_E_HDfTwN"
+    private const val ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB6bnBpYnJsY2JqcGNveGFneG5zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY5NjEzMjUsImV4cCI6MjEwMjUzNzMyNX0.dvfKlGyI1U_E7G5POQJkLn28gky7cTyJbQqT3Mie_YU"
 
     data class Item(val smsKey: String, val kind: String, val card: String, val date: String,
                     val amount: Double?, val currency: String, val merchant: String, val raw: String) {
@@ -115,7 +115,7 @@ object CardSync {
                     setStatus(ctx, "נשלח בהצלחה (${items.length()} הודעות, $n חדשות) · " + java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
                     n
                 } else {
-                    setStatus(ctx, if (text.contains("unknown key") || text.contains("bad key")) "המפתח לא מוכר — העתק אותו מחדש מהגדרות התקציב" else "השליחה נכשלה ($code) — תנסה שוב אוטומטית")
+                    setStatus(ctx, if (text.contains("unknown key") || text.contains("bad key")) "המפתח לא מוכר — העתק אותו מחדש מהגדרות התקציב" else "השליחה נכשלה ($code ${text.take(80)}) — תנסה שוב אוטומטית")
                     -1
                 }
             } finally { c.disconnect() }
