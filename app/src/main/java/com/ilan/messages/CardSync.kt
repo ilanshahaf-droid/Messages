@@ -20,9 +20,10 @@ object CardSync {
 
     data class Item(val smsKey: String, val kind: String, val card: String, val date: String,
                     val amount: Double?, val currency: String, val merchant: String, val raw: String) {
-        fun toJson(): JSONObject = JSONObject().put("sms_key", smsKey).put("kind", kind).put("card", card)
+        private fun clean(t: String) = t.replace("\u0000", "").filter { it == '\n' || it == '\t' || !it.isISOControl() }
+        fun toJson(): JSONObject = JSONObject().put("sms_key", clean(smsKey)).put("kind", kind).put("card", clean(card))
             .put("tx_date", date).put("amount", amount ?: JSONObject.NULL).put("currency", currency)
-            .put("merchant", merchant).put("raw", raw)
+            .put("merchant", clean(merchant)).put("raw", clean(raw))
     }
 
     private val PURCHASE = Regex("""בכרטיסך(?:\s+המסתיים)?\s*(?:ב-?)?\s*-?\s*(\d{4})\s*,?\s*אושרה\s+עסקה\s+ב-?\s*\(?(\d{1,2}/\d{1,2}(?:/\d{2,4})?)\)?\s+בסך\s+\(?([\d,]*\.?\d+)\)?\s*(ש"ח|ש״ח|₪|[A-Za-z]{3})\s+ב([\s\S]+)""")
