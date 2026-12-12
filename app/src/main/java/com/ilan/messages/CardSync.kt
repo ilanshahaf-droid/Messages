@@ -18,9 +18,10 @@ object CardSync {
     private const val BASE = "https://pznpibrlcbjpcoxagxns.supabase.co"
     private const val ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB6bnBpYnJsY2JqcGNveGFneG5zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY5NjEzMjUsImV4cCI6MjEwMjUzNzMyNX0.dvfKlGyI1U_E7G5POQJkLn28gky7cTyJbQqT3Mie_YU"
 
+    private fun clean(t: String) = t.replace("\u0000", "").filter { it == '\n' || it == '\t' || !it.isISOControl() }
+
     data class Item(val smsKey: String, val kind: String, val card: String, val date: String,
                     val amount: Double?, val currency: String, val merchant: String, val raw: String) {
-        private fun clean(t: String) = t.replace("\u0000", "").filter { it == '\n' || it == '\t' || !it.isISOControl() }
         fun toJson(): JSONObject = JSONObject().put("sms_key", clean(smsKey)).put("kind", kind).put("card", clean(card))
             .put("tx_date", date).put("amount", amount ?: JSONObject.NULL).put("currency", currency)
             .put("merchant", clean(merchant)).put("raw", clean(raw))
@@ -100,6 +101,11 @@ object CardSync {
         if (!enabled(ctx)) return 0
         val items = synchronized(lock) { try { JSONArray(prefs(ctx).getString("queue", "[]")) } catch (_: Exception) { JSONArray() } }
         if (items.length() == 0) return 0
+        // items queued by an older version may contain NUL characters, which the database rejects
+        for (i in 0 until items.length()) {
+            val o = items.getJSONObject(i)
+            for (f in listOf("sms_key", "card", "merchant", "raw")) if (o.has(f)) o.put(f, clean(o.optString(f)))
+        }
         return try {
             val c = URL("$BASE/rest/v1/rpc/card_push").openConnection() as HttpURLConnection
             try {
