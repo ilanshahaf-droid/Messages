@@ -10,7 +10,7 @@ import java.net.URL
 import java.util.Calendar
 
 /**
- * Isracard "transaction approved" texts -> the budget app ("מנהל התקציב שלי").
+ * Isracard / Max card texts -> the budget app ("מנהל התקציב שלי").
  * The text is parsed here; only the parsed fields (+ the original text) go to the user's own Supabase
  * inbox through a key-protected function. The budget app shows them for approval before anything is added.
  */
@@ -21,10 +21,10 @@ object CardSync {
     private fun clean(t: String) = t.replace("\u0000", "").filter { it == '\n' || it == '\t' || !it.isISOControl() }
 
     data class Item(val smsKey: String, val kind: String, val card: String, val date: String,
-                    val amount: Double?, val currency: String, val merchant: String, val raw: String) {
+                    val amount: Double?, val currency: String, val merchant: String, val raw: String, val issuer: String = "isracard") {
         fun toJson(): JSONObject = JSONObject().put("sms_key", clean(smsKey)).put("kind", kind).put("card", clean(card))
             .put("tx_date", date).put("amount", amount ?: JSONObject.NULL).put("currency", currency)
-            .put("merchant", clean(merchant)).put("raw", clean(raw))
+            .put("merchant", clean(merchant)).put("raw", clean(raw)).put("issuer", issuer)
     }
 
     private val PURCHASE = Regex("""בכרטיסך(?:\s+המסתיים)?\s*(?:ב-?)?\s*-?\s*(\d{4})\s*,?\s*אושרה\s+עסקה\s+ב-?\s*\(?(\d{1,2}/\d{1,2}(?:/\d{2,4})?)\)?\s+בסך\s+\(?([\d,]*\.?\d+)\)?\s*(ש"ח|ש״ח|₪|[A-Za-z]{3})\s+ב([\s\S]+)""")
@@ -32,6 +32,11 @@ object CardSync {
     private val STANDING_CARD = Regex("""בספרות\s+(\d{4})""")
     private val STANDING_MERCHANT = Regex("""מבית\s+עסק\s+([\s\S]+?)\.\s*(?:למידע|\n|$)""")
     private val ANY_CARD = Regex("""(?:בכרטיסך|בספרות)\D{0,20}(\d{4})""")
+
+    // Max: "היי, ביקשת שנעדכן אותך על כל עסקת אינטרנט: היום (19/12) בית עסק <שם> חייב את כרטיסך 7525 בסך 120.50 שח ..."
+    private val MAX_PURCHASE = Regex("""היום\s*,?\s*\(?\s*(\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?)?\s*\)?\s*בית\s+עסק\s+([\s\S]+?)\s+חייב\s+את\s+כרטיסך\s*(?:המסתיים\s*ב-?)?\s*(\d{4})\s+בסך\s+\(?([\d,]*\.?\d+)\)?\s*(ש"ח|ש״ח|שח|₪|[A-Za-z]{3})""")
+    private val MAX_CARD = Regex("""כרטיסך\D{0,12}(\d{4})""")
+    private fun looksLikeMax(body: String) = body.contains("עסקת אינטרנט") || body.contains("max.co.il") || (body.contains("חייב את כרטיסך"))
 
     private fun ymd(y: Int, m: Int, d: Int) = "%04d-%02d-%02d".format(y, m, d)
 
@@ -54,12 +59,23 @@ object CardSync {
 
     private fun keyOf(body: String, sentMs: Long) = "s$sentMs|" + (body.hashCode().toLong() and 0xffffffffL).toString(16)
 
-    fun looksLikeCardSms(body: String) = body.contains("ישראכרט") && (body.contains("בכרטיסך") || body.contains("הוראת קבע") || body.contains("בספרות"))
+    fun looksLikeIsracard(body: String) = body.contains("ישראכרט") && (body.contains("בכרטיסך") || body.contains("הוראת קבע") || body.contains("בספרות"))
+    fun looksLikeCardSms(body: String) = looksLikeIsracard(body) || looksLikeMax(body)
 
     /** null = not an Isracard card message. Unknown wording is still passed on (kind "other") so nothing is lost silently. */
     fun parse(body: String, sentMs: Long): Item? {
         if (!looksLikeCardSms(body)) return null
         val key = keyOf(body, sentMs)
+        if (!looksLikeIsracard(body) && looksLikeMax(body)) {
+            MAX_PURCHASE.find(body)?.let { m ->
+                val (dm, merchantRaw, card, amt, cur) = m.destructured
+                val merchant = merchantRaw.replace(Regex("""\s+"""), " ").trim().trimEnd('.').trim()
+                val currency = if (cur == "ש\"ח" || cur == "ש״ח" || cur == "שח" || cur == "₪") "ILS" else cur.uppercase()
+                val date = if (dm.isBlank()) dateOf(sentMs) else resolveDate(dm.replace('.', '/'), sentMs)
+                return Item(key, "purchase", card, date, amt.replace(",", "").toDoubleOrNull(), currency, merchant, body.take(900), "max")
+            }
+            return Item(key, "other", MAX_CARD.find(body)?.groupValues?.get(1) ?: "", dateOf(sentMs), null, "ILS", "", body.take(900), "max")
+        }
         PURCHASE.find(body)?.let { m ->
             val (card, dm, amt, cur, rest) = m.destructured
             val merchant = rest.substringBefore("למידע נוסף").trim().trimEnd('.').trim()
@@ -144,7 +160,7 @@ object CardSync {
         val items = ArrayList<Item>()
         try {
             ctx.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI, arrayOf(Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.DATE_SENT),
-                "${Telephony.Sms.DATE} >= ? AND ${Telephony.Sms.BODY} LIKE ?", arrayOf(since.toString(), "%ישראכרט%"), "${Telephony.Sms.DATE} ASC")?.use { c ->
+                "${Telephony.Sms.DATE} >= ? AND (${Telephony.Sms.BODY} LIKE ? OR ${Telephony.Sms.BODY} LIKE ? OR ${Telephony.Sms.BODY} LIKE ?)", arrayOf(since.toString(), "%ישראכרט%", "%עסקת אינטרנט%", "%חייב את כרטיסך%"), "${Telephony.Sms.DATE} ASC")?.use { c ->
                 while (c.moveToNext()) {
                     val body = c.getString(0) ?: continue
                     val sent = c.getLong(2).takeIf { it > 0 } ?: c.getLong(1)

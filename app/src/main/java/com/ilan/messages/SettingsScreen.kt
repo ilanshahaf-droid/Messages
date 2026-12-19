@@ -193,28 +193,28 @@ fun SettingsScreen(isDefault: Boolean, onRequestDefault: () -> Unit, onBack: () 
                 Toggle("התראה על הודעות ספאם", s.notifySpam) { up(s.copy(notifySpam = it)) }
             }
 
-            Group("💳 חיבור לתקציב (ישראכרט)") {
+            Group("💳 חיבור לתקציב (ישראכרט ומקס)") {
                 val cctx = androidx.compose.ui.platform.LocalContext.current
                 var keyTxt by remember { mutableStateOf(CardSync.key(cctx)) }
                 var info by remember { mutableStateOf(CardSync.status(cctx)) }
                 var busy by remember { mutableStateOf(false) }
-                Text("הודעות ישראכרט על עסקאות (ובהוראות קבע) יישלחו לאפליקציית התקציב ויחכו שם לאישור שלך לפני שייכנסו כהוצאה.",
+                Text("הודעות ישראכרט ומקס על עסקאות (ובהוראות קבע) יישלחו לאפליקציית התקציב ויחכו שם לאישור שלך לפני שייכנסו כהוצאה.",
                     fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 androidx.compose.material3.OutlinedTextField(value = keyTxt, onValueChange = { keyTxt = it; CardSync.setKey(cctx, it) },
                     label = { Text("מפתח חיבור (מהגדרות התקציב)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text(if (CardSync.enabled(cctx)) "✓ מחובר — הודעות ישראכרט חדשות יישלחו אוטומטית"
-                    else "בתקציב: הגדרות ← כרטיס \"ישראכרט\" ← יצירת מפתח, ואז הדבק כאן", fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                Text(if (CardSync.enabled(cctx)) "✓ מחובר — הודעות ישראכרט ומקס חדשות יישלחו אוטומטית"
+                    else "בתקציב: הגדרות ← כרטיס \"כרטיסי אשראי\" ← יצירת מפתח, ואז הדבק כאן", fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                 if (info.isNotBlank()) Text(info, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(enabled = !busy && CardSync.enabled(cctx), onClick = {
                     busy = true; info = "שולח…"
                     Thread {
                         val n = try { CardSync.backfill(cctx, 45) } catch (_: Exception) { -1 }
-                        info = CardSync.status(cctx) + (if (n >= 0) " · נמצאו $n הודעות ישראכרט" else "")
+                        info = CardSync.status(cctx) + (if (n >= 0) " · נמצאו $n הודעות אשראי" else "")
                         busy = false
                     }.start()
-                }) { Text("שלח את הודעות ישראכרט מ־45 הימים האחרונים") }
+                }) { Text("שלח את הודעות האשראי מ־45 הימים האחרונים") }
             }
 
             Group("📁 תיקיות") {
