@@ -36,7 +36,12 @@ object CardSync {
     // Max: "היי, ביקשת שנעדכן אותך על כל עסקת אינטרנט: היום (19/12) בית עסק <שם> חייב את כרטיסך 7525 בסך 120.50 שח ..."
     private val MAX_PURCHASE = Regex("""היום\s*,?\s*\(?\s*(\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?)?\s*\)?\s*בית\s+עסק\s+([\s\S]+?)\s+חייב\s+את\s+כרטיסך\s*(?:המסתיים\s*ב-?)?\s*(\d{4})\s+בסך\s+\(?([\d,]*\.?\d+)\)?\s*(ש"ח|ש״ח|שח|₪|[A-Za-z]{3})""")
     private val MAX_CARD = Regex("""כרטיסך\D{0,12}(\d{4})""")
-    private fun looksLikeMax(body: String) = body.contains("עסקת אינטרנט") || body.contains("max.co.il") || (body.contains("חייב את כרטיסך"))
+    // Only real transaction notices pass. Promotions ("להסרה שלח הסר"), monthly "amount to be charged / available balance" notices etc. never leave the phone.
+    private val NOISE = Regex("""להסרה|הסר|תקנון|הזמינו|מבצע|בלעדי|היתרה הפנויה|הסכום לחיוב|סכום החיוב|פירוט החיובים|קוד אימות|סיסמה""")
+    private val REFUND = Regex("""זיכוי|בוטלה עסקה|ביטול עסקה|הוחזר""")
+    private fun looksLikeMax(body: String) =
+        MAX_PURCHASE.containsMatchIn(body) || body.contains("חייב את כרטיסך") ||
+            (body.contains("max.co.il") && REFUND.containsMatchIn(body) && body.contains("כרטיס"))
 
     private fun ymd(y: Int, m: Int, d: Int) = "%04d-%02d-%02d".format(y, m, d)
 
@@ -59,8 +64,11 @@ object CardSync {
 
     private fun keyOf(body: String, sentMs: Long) = "s$sentMs|" + (body.hashCode().toLong() and 0xffffffffL).toString(16)
 
-    fun looksLikeIsracard(body: String) = body.contains("ישראכרט") && (body.contains("בכרטיסך") || body.contains("הוראת קבע") || body.contains("בספרות"))
-    fun looksLikeCardSms(body: String) = looksLikeIsracard(body) || looksLikeMax(body)
+    fun looksLikeIsracard(body: String) = body.contains("ישראכרט") &&
+        (body.contains("אושרה עסקה") || body.contains("נקלט חיוב") || body.contains("הוראת קבע") || (REFUND.containsMatchIn(body) && (body.contains("בכרטיסך") || body.contains("בספרות"))))
+    fun looksLikeCardSms(body: String) =
+        PURCHASE.containsMatchIn(body) || MAX_PURCHASE.containsMatchIn(body) ||
+            (!NOISE.containsMatchIn(body) && (looksLikeIsracard(body) || looksLikeMax(body)))
 
     /** null = not an Isracard card message. Unknown wording is still passed on (kind "other") so nothing is lost silently. */
     fun parse(body: String, sentMs: Long): Item? {

@@ -12,8 +12,8 @@ android {
         applicationId = "com.ilan.messages"
         minSdk = 26
         targetSdk = 34
-        versionCode = 24
-        versionName = "2.8.3"
+        versionCode = 25
+        versionName = "2.8.4"
     }
 
     // Fixed keystore so every CI build has the same signature (updates install over the old version)
