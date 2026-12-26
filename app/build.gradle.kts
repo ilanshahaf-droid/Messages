@@ -12,8 +12,8 @@ android {
         applicationId = "com.ilan.messages"
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "3.0.1"
+        versionCode = 30
+        versionName = "3.0.2"
     }
 
     // Fixed keystore so every CI build has the same signature (updates install over the old version)
@@ -36,7 +36,9 @@ android {
         // the default-SMS role. Moving to a private key is a separate, planned step.
         getByName("release") {
             isDebuggable = false
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }
