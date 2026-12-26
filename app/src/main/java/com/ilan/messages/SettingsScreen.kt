@@ -231,6 +231,33 @@ fun SettingsScreen(isDefault: Boolean, onRequestDefault: () -> Unit, onBack: () 
                 Text("כדי להוסיף שיחה לתיקייה: לחיצה ארוכה על השיחה ברשימה.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
+            Group("💾 גיבוי הגדרות") {
+                val bctx = androidx.compose.ui.platform.LocalContext.current
+                val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")) { uri ->
+                    if (uri != null) android.widget.Toast.makeText(bctx,
+                        if (Backup.export(bctx, uri)) "הגיבוי נשמר" else "השמירה נכשלה", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) android.widget.Toast.makeText(bctx,
+                        Backup.import(bctx, uri) ?: "ההגדרות שוחזרו", android.widget.Toast.LENGTH_LONG).show()
+                }
+                Text("שומר לקובץ את העיצוב, התיקיות והשיחות שבהן, סוגי השולחים, כוכבים, הצמדות, החלון הקופץ והתשובות המהירות. " +
+                    "ההודעות עצמן שמורות בטלפון ולא צריכות גיבוי. המפתח לתקציב לא נשמר בקובץ – אחרי שחזור מעתיקים אותו שוב מהגדרות התקציב.",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        val d = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                        try { exportLauncher.launch("ההודעות-שלי-הגדרות-$d.json") } catch (_: Exception) { }
+                    }) { Text("שמור גיבוי") }
+                    OutlinedButton(onClick = { try { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) } catch (_: Exception) { } }) {
+                        Text("שחזר מגיבוי")
+                    }
+                }
+            }
+
             Group("🛡️ זיהוי סוגי הודעות") {
                 Text("הזיהוי אוטומטי: אנשי קשר ושיחות שעניתי בהן = נחוצות; הודעה עם קוד = קודים; שולח עסקי עם 'להסרה' / קישור = פרסום; מספר לא מוכר עם קישור חשוד = ספאם.",
                     fontSize = 13.sp)

@@ -104,6 +104,9 @@ object Store {
         sp.edit().putString("pinned", o.toString()).apply()
     }
 
+    /** Re-reads everything from storage (after a settings import). */
+    fun reload() { load(); bump() }
+
     private fun load() {
         if (sp.contains("lastCode")) sp.edit().remove("lastCode").remove("lastCodeAt").apply()
         loadMarks()
