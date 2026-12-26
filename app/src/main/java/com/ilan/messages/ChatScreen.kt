@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -146,7 +147,7 @@ fun ChatPager(threads: List<ThreadInfo>, ids: List<Long>, start: Int, isDefault:
             )
         }
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+        Column(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize()) {
             if (Store.settings.swipeHint && ids.size > 1) SwipeHint(pager.currentPage, ids.size, byId[ids.getOrNull(pager.currentPage - 1)], byId[ids.getOrNull(pager.currentPage + 1)],
                 onPrev = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
                 onNext = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } })
@@ -649,7 +650,7 @@ fun NewMessageScreen(threads: List<ThreadInfo>, to0: String, text0: String, isDe
             title = { Text("הודעה חדשה", fontWeight = FontWeight.Bold) },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface))
     }) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+        Column(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("אל:", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 17.sp)
