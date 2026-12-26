@@ -216,6 +216,27 @@ class SentReceiver : BroadcastReceiver() {
     }
 }
 
+/** Delivery report for a sent SMS: marks it delivered (✓✓) or failed delivery. */
+class DeliveredReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val u = intent.getStringExtra("uri") ?: return
+        val pdu = intent.getByteArrayExtra("pdu") ?: return
+        val st = try {
+            val msg = if (Build.VERSION.SDK_INT >= 23) android.telephony.SmsMessage.createFromPdu(pdu, intent.getStringExtra("format"))
+                      else @Suppress("DEPRECATION") android.telephony.SmsMessage.createFromPdu(pdu)
+            msg?.status ?: return
+        } catch (_: Exception) { return }
+        // GSM TP-Status: below 0x20 delivered, 0x20–0x3F still trying, 0x40 and up gave up
+        val status = when {
+            st < 0x20 -> android.provider.Telephony.Sms.STATUS_COMPLETE
+            st < 0x40 -> android.provider.Telephony.Sms.STATUS_PENDING
+            else -> android.provider.Telephony.Sms.STATUS_FAILED
+        }
+        SmsRepo.setStatus(ctx, Uri.parse(u), status)
+        Store.init(ctx); Store.bump()
+    }
+}
+
 class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Store.init(ctx)

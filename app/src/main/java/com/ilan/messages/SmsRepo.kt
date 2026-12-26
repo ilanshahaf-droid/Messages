@@ -35,7 +35,10 @@ data class ThreadInfo(
 
 /** One message (SMS or MMS). For MMS, [parts] holds images/files and [from] the sender in group chats. */
 data class Msg(val id: Long, val body: String, val date: Long, val type: Int,
-               val isMms: Boolean = false, val parts: List<MmsPart> = emptyList(), val from: String? = null) {
+               val isMms: Boolean = false, val parts: List<MmsPart> = emptyList(), val from: String? = null,
+               val status: Int = -1) {
+    /** the carrier confirmed the SMS reached the other phone (delivery report) */
+    val delivered get() = !isMms && status == Telephony.Sms.STATUS_COMPLETE && type == Telephony.Sms.MESSAGE_TYPE_SENT
     val key get() = (if (isMms) "m" else "s") + id
     val incoming get() = type == Telephony.Sms.MESSAGE_TYPE_INBOX
     val failed get() = type == Telephony.Sms.MESSAGE_TYPE_FAILED
@@ -334,10 +337,10 @@ object SmsRepo {
         try {
             ctx.contentResolver.query(
                 Telephony.Sms.CONTENT_URI,
-                arrayOf(Telephony.Sms._ID, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE),
+                arrayOf(Telephony.Sms._ID, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.STATUS),
                 Telephony.Sms.THREAD_ID + "=?", arrayOf(threadId.toString()),
                 Telephony.Sms.DATE + " DESC LIMIT " + limit
-            )?.use { c -> while (c.moveToNext()) out.add(Msg(c.getLong(0), c.getString(1) ?: "", c.getLong(2), c.getInt(3))) }
+            )?.use { c -> while (c.moveToNext()) out.add(Msg(c.getLong(0), c.getString(1) ?: "", c.getLong(2), c.getInt(3), status = c.getInt(4))) }
         } catch (_: Exception) { }
         try {
             ctx.contentResolver.query(Telephony.Mms.CONTENT_URI,
@@ -455,6 +458,7 @@ object SmsRepo {
             put(Telephony.Sms.READ, 1)
             put(Telephony.Sms.SEEN, 1)
             put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
+            put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_PENDING) // a delivery report is requested
         }
         val uri = try { ctx.contentResolver.insert(Telephony.Sms.CONTENT_URI, v) } catch (_: Exception) { null }
         return try {
@@ -464,9 +468,14 @@ object SmsRepo {
             val sentPi = PendingIntent.getBroadcast(ctx, req,
                 Intent(ctx, SentReceiver::class.java).putExtra("uri", uri?.toString()),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            // delivery report: the carrier tells us when the message reached the other phone (✓✓)
+            val delPi = PendingIntent.getBroadcast(ctx, req,
+                Intent(ctx, DeliveredReceiver::class.java).putExtra("uri", uri?.toString()),
+                PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
             val sentList = ArrayList<PendingIntent?>().apply { repeat(parts.size) { add(if (it == parts.size - 1) sentPi else null) } }
-            if (parts.size > 1) sm.sendMultipartTextMessage(address, null, parts, sentList, null)
-            else sm.sendTextMessage(address, null, text, sentPi, null)
+            val delList = ArrayList<PendingIntent?>().apply { repeat(parts.size) { add(if (it == parts.size - 1) delPi else null) } }
+            if (parts.size > 1) sm.sendMultipartTextMessage(address, null, parts, sentList, delList)
+            else sm.sendTextMessage(address, null, text, sentPi, delPi)
             Store.bump()
             true
         } catch (e: Exception) {
@@ -474,6 +483,10 @@ object SmsRepo {
             Store.bump()
             false
         }
+    }
+
+    fun setStatus(ctx: Context, uri: Uri, status: Int) {
+        try { ctx.contentResolver.update(uri, ContentValues().apply { put(Telephony.Sms.STATUS, status) }, null, null) } catch (_: Exception) { }
     }
 
     fun setType(ctx: Context, uri: Uri, type: Int) {

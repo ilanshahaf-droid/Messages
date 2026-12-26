@@ -483,7 +483,9 @@ fun Bubble(m: Msg, s: Settings, tail: Boolean = true, senderName: String? = null
                     when {
                         m.failed -> Text("!", color = Color(0xFFD03B32), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         m.pending -> Text("🕓", fontSize = 10.sp)
-                        else -> Text("✓", color = Color(0xFF53BDEB), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        // WhatsApp-style grey ticks: ✓ sent, ✓✓ reached the other phone (SMS has no "read")
+                        m.delivered -> Text("✓✓", color = chat.meta, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = (-3).sp)
+                        else -> Text("✓", color = chat.meta, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

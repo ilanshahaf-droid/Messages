@@ -92,5 +92,6 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
         <receiver android:name=".ActionReceiver" android:exported="false" />
+        <receiver android:name=".DeliveredReceiver" android:exported="false" />
     </application>
 </manifest>
