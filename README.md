@@ -14,8 +14,9 @@
 - ה-APK שמתפרסם הוא build מסוג release (לא debuggable).
 - גיבוי ענן והעברה למכשיר חדש כבויים (`allowBackup=false` + `data_extraction_rules`).
 - מפתח CardSync והתור שלו נשמרים מוצפנים במפתח מ-Android Keystore.
-- ידוע: מפתח החתימה (`app/debug.keystore`) עדיין נמצא במאגר. מעבר למפתח פרטי מתוכנן כשלב נפרד,
-  כי חתימה חדשה דורשת התקנה מחדש ואיפוס תפקיד ה-SMS וההרשאות.
+- חתימה במפתח פרטי משותף לארבע האפליקציות (הודעות, אנשי קשר, סדר יום, מצב נהיגה). המפתח לא נמצא במאגר:
+  הבנייה מקבלת אותו מסודות GitHub (`ILAN_KEYSTORE_B64`, `ILAN_KEYSTORE_PASSWORD`), נעצרת אם הם חסרים,
+  ובודקת שכל APK חתום בטביעה `DB:C1:FE:54:…:91:E0:CD` לפני פרסום.
 
 הורדה: https://github.com/ilanshahaf-droid/Messages/releases/download/latest/app-release.apk
 (הקישור הישן `app-debug.apk` ממשיך לעבוד ומוריד את אותו קובץ.)
