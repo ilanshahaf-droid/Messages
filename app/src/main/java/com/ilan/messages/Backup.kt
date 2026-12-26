@@ -43,7 +43,7 @@ object Backup {
     } catch (_: Exception) { false }
 
     /** Returns null on success, or an error message in Hebrew. */
-    fun import(ctx: Context, uri: Uri): String? = try {
+    fun import(ctx: Context, uri: Uri): String? { return try {
         val text = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return "לא ניתן לקרוא את הקובץ"
         val root = JSONObject(text)
         if (root.optString("format") != FORMAT) return "זה לא קובץ גיבוי של ההודעות שלי"
@@ -65,7 +65,7 @@ object Backup {
         }
         Store.reload()
         null
-    } catch (e: Exception) { "הייבוא נכשל: " + (e.message ?: "") }
+    } catch (e: Exception) { "הייבוא נכשל: " + (e.message ?: "") } }
 }
 
 object BuildConfigVersion {
