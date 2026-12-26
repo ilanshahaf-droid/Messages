@@ -1,6 +1,7 @@
 package com.ilan.messages
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.provider.Telephony
 import org.json.JSONArray
@@ -128,6 +129,24 @@ object CardSync {
         prefs(ctx).edit().putString("queue", if (json == "[]") "[]" else try { SecureStore.encrypt(json) } catch (_: Exception) { json }).apply()
     }
     fun enabled(ctx: Context) = key(ctx).length >= 32
+
+    /** A card text arrived but the budget key is missing (e.g. after a reinstall): say so, at most once every 12 hours. */
+    fun warnNoKey(ctx: Context) {
+        try {
+            val app = ctx.applicationContext
+            val last = prefs(app).getLong("noKeyWarnAt", 0L)
+            if (System.currentTimeMillis() - last < 12 * 3_600_000L) return
+            prefs(app).edit().putLong("noKeyWarnAt", System.currentTimeMillis()).apply()
+            Notif.ensure(app)
+            val open = android.app.PendingIntent.getActivity(app, 7001, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+            val n = androidx.core.app.NotificationCompat.Builder(app, Notif.CH_MAIN).setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle("💳 הודעת אשראי לא נשלחה לתקציב")
+                .setContentText("מפתח החיבור לתקציב חסר. הדבק אותו בהגדרות ← כרטיסי אשראי")
+                .setContentIntent(open).setAutoCancel(true).build()
+            (app.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).notify(7001, n)
+        } catch (_: Exception) { }
+    }
     fun status(ctx: Context) = prefs(ctx).getString("status", "")!!
     private fun setStatus(ctx: Context, s: String) { prefs(ctx).edit().putString("status", s).apply() }
     fun queued(ctx: Context): Int = try { JSONArray(readQueue(ctx)).length() } catch (_: Exception) { 0 }

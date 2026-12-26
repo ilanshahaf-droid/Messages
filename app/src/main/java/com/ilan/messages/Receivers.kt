@@ -198,6 +198,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         Notif.show(ctx, tid, address, name ?: address, body, cat, code, copied)
         Store.bump()
         // Isracard card texts -> the budget app's inbox (network, so off the receiver's thread)
+        if (!CardSync.enabled(ctx) && CardSync.looksLikeCardSms(body)) CardSync.warnNoKey(ctx)
         if (CardSync.enabled(ctx) && CardSync.looksLikeCardSms(body)) {
             val pr = goAsync()
             val sent = msgs[0].timestampMillis
