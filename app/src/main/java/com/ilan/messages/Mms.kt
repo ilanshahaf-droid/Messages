@@ -48,6 +48,15 @@ object Mms {
     const val MAX_BYTES = 600 * 1024
     private const val IMAGE_TARGET = 290 * 1024
 
+    /**
+     * The biggest MMS the carrier accepts, from the phone's own carrier settings
+     * (the same number Samsung/Google Messages use). Capped at 600KB; 300KB if the phone does not say.
+     */
+    fun carrierMax(ctx: Context): Int = try {
+        val v = sm(ctx).carrierConfigValues.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 0)
+        if (v in 50 * 1024..MAX_BYTES) v else if (v > MAX_BYTES) MAX_BYTES else 300 * 1024
+    } catch (_: Exception) { 300 * 1024 }
+
     private fun dir(ctx: Context) = File(ctx.cacheDir, "mms").apply { mkdirs() }
     fun fileUri(ctx: Context, f: File): Uri = FileProvider.getUriForFile(ctx, AUTH, f)
 
@@ -217,6 +226,7 @@ object Mms {
 
     /** Reads an image, rotates it upright, scales and compresses it to fit an MMS. */
     private fun compressImage(ctx: Context, uri: Uri): ByteArray? {
+        val target = minOf(IMAGE_TARGET, carrierMax(ctx) - 24 * 1024)
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
         if (opts.outWidth <= 0) return null
@@ -235,7 +245,7 @@ object Mms {
             val b = if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
             val out = java.io.ByteArrayOutputStream()
             b.compress(Bitmap.CompressFormat.JPEG, q, out)
-            if (out.size() <= IMAGE_TARGET || (maxSide <= 480 && q <= 40)) return out.toByteArray()
+            if (out.size() <= target || (maxSide <= 480 && q <= 40)) return out.toByteArray()
             if (q > 55) q -= 15 else { maxSide = (maxSide * 0.75).toInt(); q = 75 }
         }
     }
@@ -251,20 +261,22 @@ object Mms {
             "<region id=\"Image\" fit=\"meet\" top=\"0\" left=\"0\" height=\"80%\" width=\"100%\"/>" +
             "<region id=\"Text\" top=\"80%\" left=\"0\" height=\"20%\" width=\"100%\"/></layout></head><body>")
         var total = 0
+        // room for the attachments: the carrier's limit minus space for headers, text and layout
+        val limit = carrierMax(ctx) - 12 * 1024 - text.toByteArray().size
         atts.forEachIndexed { i, a ->
             var isImg = a.type.startsWith("image/") && a.type != "image/gif"
             var data = (try {
                 if (isImg) compressImage(ctx, a.uri) else ctx.contentResolver.openInputStream(a.uri)?.use { it.readBytes() }
             } catch (_: Exception) { null }) ?: return "לא ניתן לקרוא את הקובץ ${a.name}"
             // an animated GIF that is too big: make it smaller but keep it moving; if even that fails, send a still picture
-            if (a.type == "image/gif" && total + data.size > MAX_BYTES) {
-                val budget = MAX_BYTES - total - 8 * 1024
+            if (a.type == "image/gif" && total + data.size > limit) {
+                val budget = limit - total
                 val small = try { com.ilan.gif.GifShrink.shrink(data, budget) } catch (_: Throwable) { null }
                 if (small != null) data = small
                 else (try { compressImage(ctx, a.uri) } catch (_: Throwable) { null })?.let { data = it; isImg = true }
             }
             total += data.size
-            if (total > MAX_BYTES) return "הקבצים גדולים מדי ל-MMS (עד כ-600KB בהודעה). נסה קובץ קטן יותר."
+            if (total > limit) return "הקבצים גדולים מדי ל-MMS (עד כ-${(limit + 12 * 1024) / 1024}KB בהודעה אצל הספק שלך). נסה קובץ קטן יותר."
             val ct = if (isImg) "image/jpeg" else a.type
             val ext = if (isImg) "jpg" else a.name.substringAfterLast('.', "bin")
             val loc = (if (isImg) "image$i" else "file$i") + "." + ext
@@ -466,9 +478,21 @@ class MmsDownloadedReceiver : BroadcastReceiver() {
 class MmsSentReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val ok = resultCode == Activity.RESULT_OK
+        val code = resultCode
+        val http = intent.getIntExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, 0)
         intent.getStringExtra("uri")?.let { Mms.setBox(ctx, Uri.parse(it), if (ok) Telephony.Mms.MESSAGE_BOX_SENT else Telephony.Mms.MESSAGE_BOX_FAILED) }
         intent.getStringExtra("file")?.let { File(it).delete() }
         Store.init(ctx); Store.bump()
-        if (!ok) Toast.makeText(ctx, "שליחת ה-MMS נכשלה (בדוק שהנתונים הסלולריים פעילים)", Toast.LENGTH_LONG).show()
+        if (!ok) {
+            val why = when (code) {
+                SmsManager.MMS_ERROR_HTTP_FAILURE -> if (http == 413) "ההודעה גדולה מדי לספק" else "הספק דחה את ההודעה (HTTP $http)"
+                SmsManager.MMS_ERROR_UNABLE_CONNECT_MMS -> "אין חיבור לשרת ה-MMS – בדוק שהנתונים הסלולריים פעילים"
+                SmsManager.MMS_ERROR_NO_DATA_NETWORK -> "הנתונים הסלולריים כבויים"
+                SmsManager.MMS_ERROR_CONFIGURATION_ERROR -> "הגדרות MMS (APN) חסרות"
+                SmsManager.MMS_ERROR_IO_ERROR -> "שגיאת קריאה של ההודעה"
+                else -> "בדוק שהנתונים הסלולריים פעילים"
+            }
+            Toast.makeText(ctx, "שליחת ה-MMS נכשלה: $why (קוד $code${if (http > 0) "/$http" else ""})", Toast.LENGTH_LONG).show()
+        }
     }
 }
