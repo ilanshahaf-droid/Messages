@@ -6,14 +6,14 @@ plugins {
 
 android {
     namespace = "com.ilan.messages"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.ilan.messages"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 28
-        versionName = "3.0.0"
+        targetSdk = 35
+        versionCode = 29
+        versionName = "3.0.1"
     }
 
     // Fixed keystore so every CI build has the same signature (updates install over the old version)
