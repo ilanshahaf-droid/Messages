@@ -105,25 +105,45 @@ object CardSync {
         if (!::sp.isInitialized) sp = ctx.applicationContext.getSharedPreferences("cardsync", Context.MODE_PRIVATE)
         return sp
     }
-    fun key(ctx: Context) = prefs(ctx).getString("key", "")!!
-    fun setKey(ctx: Context, k: String) { prefs(ctx).edit().putString("key", k.trim()).apply() }
+    // the key and the queue are stored encrypted with a key from the Android Keystore (see SecureStore)
+    @Volatile private var keyCache: String? = null
+    fun key(ctx: Context): String {
+        keyCache?.let { return it }
+        val stored = prefs(ctx).getString("key", "") ?: ""
+        val plain = SecureStore.decrypt(stored) ?: ""
+        if (plain.isNotEmpty() && !SecureStore.isEncrypted(stored)) {   // saved by an older version: encrypt it now
+            try { prefs(ctx).edit().putString("key", SecureStore.encrypt(plain)).apply() } catch (_: Exception) { }
+        }
+        keyCache = plain
+        return plain
+    }
+    fun setKey(ctx: Context, k: String) {
+        val v = k.trim()
+        keyCache = v
+        prefs(ctx).edit().putString("key", if (v.isEmpty()) "" else try { SecureStore.encrypt(v) } catch (_: Exception) { v }).apply()
+    }
+
+    private fun readQueue(ctx: Context): String = SecureStore.decrypt(prefs(ctx).getString("queue", "[]")) ?: "[]"
+    private fun writeQueue(ctx: Context, json: String) {
+        prefs(ctx).edit().putString("queue", if (json == "[]") "[]" else try { SecureStore.encrypt(json) } catch (_: Exception) { json }).apply()
+    }
     fun enabled(ctx: Context) = key(ctx).length >= 32
     fun status(ctx: Context) = prefs(ctx).getString("status", "")!!
     private fun setStatus(ctx: Context, s: String) { prefs(ctx).edit().putString("status", s).apply() }
-    fun queued(ctx: Context): Int = try { JSONArray(prefs(ctx).getString("queue", "[]")).length() } catch (_: Exception) { 0 }
+    fun queued(ctx: Context): Int = try { JSONArray(readQueue(ctx)).length() } catch (_: Exception) { 0 }
 
     private val lock = Any()
     private fun enqueue(ctx: Context, items: List<Item>) = synchronized(lock) {
-        val a = try { JSONArray(prefs(ctx).getString("queue", "[]")) } catch (_: Exception) { JSONArray() }
+        val a = try { JSONArray(readQueue(ctx)) } catch (_: Exception) { JSONArray() }
         val have = (0 until a.length()).map { a.getJSONObject(it).optString("sms_key") }.toSet()
         items.filter { it.smsKey !in have }.forEach { a.put(it.toJson()) }
-        prefs(ctx).edit().putString("queue", a.toString()).apply()
+        writeQueue(ctx, a.toString())
     }
 
     /** Blocking (network): call from a background thread. Returns how many new rows the server accepted, or -1 on failure. */
     fun flush(ctx: Context): Int {
         if (!enabled(ctx)) return 0
-        val items = synchronized(lock) { try { JSONArray(prefs(ctx).getString("queue", "[]")) } catch (_: Exception) { JSONArray() } }
+        val items = synchronized(lock) { try { JSONArray(readQueue(ctx)) } catch (_: Exception) { JSONArray() } }
         if (items.length() == 0) return 0
         // items queued by an older version may contain NUL characters, which the database rejects
         for (i in 0 until items.length()) {
@@ -141,7 +161,7 @@ object CardSync {
                 val code = c.responseCode
                 val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
                 if (code in 200..299) {
-                    synchronized(lock) { prefs(ctx).edit().putString("queue", "[]").apply() }
+                    synchronized(lock) { writeQueue(ctx, "[]") }
                     val n = text.trim().toIntOrNull() ?: 0
                     setStatus(ctx, "נשלח בהצלחה (${items.length()} הודעות, $n חדשות) · " + java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
                     n

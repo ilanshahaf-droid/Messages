@@ -15,7 +15,11 @@ class SendProvider : ContentProvider() {
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val ctx = context ?: return null
-        if (callingPackage !in allowed) throw SecurityException("not allowed")
+        val caller = callingPackage
+        // the package name alone can be taken by any app: it must also be signed with exactly our signature
+        if (caller == null || caller !in allowed ||
+            ctx.packageManager.checkSignatures(ctx.packageName, caller) != android.content.pm.PackageManager.SIGNATURE_MATCH)
+            throw SecurityException("not allowed")
         if (method != "send") return null
         val to = extras?.getString("to").orEmpty(); val text = extras?.getString("text").orEmpty()
         val ok = to.isNotBlank() && text.isNotBlank() && SmsRepo.send(ctx, to, text)

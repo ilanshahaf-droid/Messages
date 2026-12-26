@@ -231,7 +231,7 @@ fun CodeBanner() {
             Text(lc.first, color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
         }
         Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable { Clip.copy(ctx, lc.first) }) {
+            modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable { Clip.copyCode(ctx, lc.first) }) {
             Text("העתק שוב", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 8.dp))
         }
     }

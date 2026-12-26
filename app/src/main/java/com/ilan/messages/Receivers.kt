@@ -21,13 +21,44 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 
 object Clip {
+    private const val CODE_LABEL = "otp-code"
+    private const val CLEAR_AFTER_MS = 30_000L
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
     fun copy(ctx: Context, text: String, toast: String? = "הועתק"): Boolean = try {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("code", text))
+        cm.setPrimaryClip(ClipData.newPlainText("text", text))
         // Android 13+ shows its own confirmation
         if (toast != null && Build.VERSION.SDK_INT < 33) Toast.makeText(ctx, toast, Toast.LENGTH_SHORT).show()
         true
     } catch (_: Exception) { false }
+
+    /**
+     * A one-time code: marked as sensitive (the keyboard's clipboard preview and the system
+     * confirmation hide it) and cleared from the clipboard after 30 seconds if it is still there.
+     */
+    fun copyCode(ctx: Context, code: String, toast: String? = "הקוד הועתק"): Boolean = try {
+        val app = ctx.applicationContext
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newPlainText(CODE_LABEL, code)
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean(if (Build.VERSION.SDK_INT >= 33) android.content.ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE", true)
+        }
+        cm.setPrimaryClip(clip)
+        if (toast != null && Build.VERSION.SDK_INT < 33) Toast.makeText(app, toast, Toast.LENGTH_SHORT).show()
+        main.postDelayed({ clearIfStill(app, code) }, CLEAR_AFTER_MS)
+        true
+    } catch (_: Exception) { false }
+
+    private fun clearIfStill(ctx: Context, code: String) {
+        try {
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val cur = cm.primaryClip ?: return
+            // only remove our own code, never something the user copied since
+            if (cur.description?.label?.toString() != CODE_LABEL || cur.itemCount == 0 || cur.getItemAt(0).text?.toString() != code) return
+            if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+        } catch (_: Exception) { }
+    }
 }
 
 object Notif {
@@ -90,7 +121,7 @@ object Notif {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b = NotificationCompat.Builder(ctx, ch)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(when { code != null && copied -> "🔑 $code הועתק – אפשר להדביק"; code != null -> "$title · קוד $code"; else -> title })
+            .setContentTitle(when { code != null && copied -> "🔑 הקוד הועתק – אפשר להדביק"; code != null -> "$title · קוד אימות"; else -> title })
             .setSubText(if (code != null && copied) title else null)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -106,7 +137,11 @@ object Notif {
             val copy = PendingIntent.getBroadcast(ctx, req + 1,
                 Intent(ctx, ActionReceiver::class.java).setAction("copy").putExtra("code", code).putExtra("thread", threadId),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            b.addAction(0, "📋 העתק $code", copy)
+            b.addAction(0, "📋 העתק את הקוד", copy)
+            // on the lock screen show only that a code arrived, never the code itself
+            b.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            b.setPublicVersion(NotificationCompat.Builder(ctx, ch).setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle("🔑 קוד אימות חדש").setContentText("פתח את הטלפון כדי לראות").setColor(s.accent.toInt()).build())
         }
         if (cat == Category.PERSONAL || code == null) {
             val ri = RemoteInput.Builder(KEY_REPLY).setLabel("תשובה").build()
@@ -158,7 +193,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         var copied = false
         if (code != null) {
             Store.setLastCode(code)
-            if (Store.settings.autoCopyCodes) copied = Clip.copy(ctx, code, "הקוד $code הועתק")
+            if (Store.settings.autoCopyCodes) copied = Clip.copyCode(ctx, code, "הקוד הועתק")
         }
         Notif.show(ctx, tid, address, name ?: address, body, cat, code, copied)
         Store.bump()
@@ -187,7 +222,7 @@ class ActionReceiver : BroadcastReceiver() {
         val tid = intent.getLongExtra("thread", -1)
         when (intent.action) {
             "copy" -> {
-                Clip.copy(ctx, intent.getStringExtra("code") ?: return, "הקוד הועתק")
+                Clip.copyCode(ctx, intent.getStringExtra("code") ?: return, "הקוד הועתק")
                 if (tid >= 0) SmsRepo.markRead(ctx, tid)
             }
             "read" -> if (tid >= 0) SmsRepo.markRead(ctx, tid)

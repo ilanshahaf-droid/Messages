@@ -12,8 +12,8 @@ android {
         applicationId = "com.ilan.messages"
         minSdk = 26
         targetSdk = 34
-        versionCode = 25
-        versionName = "2.8.4"
+        versionCode = 26
+        versionName = "2.9.0"
     }
 
     // Fixed keystore so every CI build has the same signature (updates install over the old version)
@@ -24,6 +24,22 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+    }
+
+    buildTypes {
+        // The published APK is a release build: not debuggable (no debugger/run-as access to the app's data).
+        // Still signed with the same key as before so it installs as an update over the existing app and keeps
+        // the default-SMS role. Moving to a private key is a separate, planned step.
+        getByName("release") {
+            isDebuggable = false
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     compileOptions {

@@ -139,7 +139,7 @@ object Mms {
         val name = SmsRepo.contactName(ctx, from)
         val shown = listOfNotNull(if (hasImage) "📷 תמונה" else null, if (hasOther) "📎 קובץ" else null, text.ifBlank { null }).joinToString(" · ")
         val code = Otp.find(text)
-        if (code != null) { Store.setLastCode(code); if (Store.settings.autoCopyCodes) Clip.copy(ctx, code, null) }
+        if (code != null) { Store.setLastCode(code); if (Store.settings.autoCopyCodes) Clip.copyCode(ctx, code, null) }
         val title = if (recipients.size > 1) (name ?: from) + " (קבוצה)" else name ?: from
         Notif.show(ctx, tid, from, title, shown.ifBlank { "הודעת MMS" },
             Classifier.classify(from, text, name != null, false).let { if (code != null) Category.CODE else it }, code)
@@ -385,16 +385,32 @@ object Mms {
         } catch (_: Exception) { null }
     }
 
+    /** A file name from a message, reduced to a harmless plain name (or null). */
+    fun safeFileName(name: String?): String? {
+        val base = name?.replace('\\', '/')?.substringAfterLast('/') ?: return null
+        val clean = base.filter { it.isLetterOrDigit() || it in "._- " }.trim().trimStart('.').take(80)
+        return clean.takeIf { it.isNotEmpty() && it != "." && it != ".." }
+    }
+
+    // types we hand to other apps as-is; anything else is opened as a generic file
+    private val VIEW_TYPES = Regex("^(image|video|audio)/[a-z0-9.+-]+$|^text/(plain|x-vcard|vcard|x-vcalendar|calendar)$|^application/pdf$")
+    private fun viewType(t: String): String = t.lowercase().trim().let { if (VIEW_TYPES.matches(it)) it else "application/octet-stream" }
+
     /** Copies a part to a shareable file and opens it in another app. */
     fun open(ctx: Context, p: MmsPart, share: Boolean = false) {
         try {
-            val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(p.type) ?: p.name?.substringAfterLast('.', "") ?: "bin"
-            val f = File(dir(ctx), (p.name?.substringBeforeLast('.') ?: "part${p.id}") + "." + ext)
+            // the file name comes from the sender: keep only a plain name (no folders, no "..", no odd characters)
+            val safeName = safeFileName(p.name)
+            val type = viewType(p.type)
+            val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { safeFileName(it) }
+                ?: safeName?.substringAfterLast('.', "")?.takeIf { it.isNotEmpty() } ?: "bin"
+            val f = File(dir(ctx), "view_" + p.id + "_" + (safeName?.substringBeforeLast('.') ?: "part") + "." + ext)
+            if (f.canonicalFile.parentFile != dir(ctx).canonicalFile) return
             ctx.contentResolver.openInputStream(p.uri)?.use { i -> f.outputStream().use { i.copyTo(it) } }
             val u = fileUri(ctx, f)
-            val i = if (share) Intent.createChooser(Intent(Intent.ACTION_SEND).setType(p.type).putExtra(Intent.EXTRA_STREAM, u)
+            val i = if (share) Intent.createChooser(Intent(Intent.ACTION_SEND).setType(viewType(p.type)).putExtra(Intent.EXTRA_STREAM, u)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "שיתוף")
-            else Intent(Intent.ACTION_VIEW).setDataAndType(u, p.type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            else Intent(Intent.ACTION_VIEW).setDataAndType(u, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) { Toast.makeText(ctx, "אין אפליקציה שיכולה לפתוח את הקובץ", Toast.LENGTH_SHORT).show() }
     }

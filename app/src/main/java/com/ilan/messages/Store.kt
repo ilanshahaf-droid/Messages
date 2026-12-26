@@ -105,6 +105,7 @@ object Store {
     }
 
     private fun load() {
+        if (sp.contains("lastCode")) sp.edit().remove("lastCode").remove("lastCodeAt").apply()
         loadMarks()
         val fj = sp.getString("folders", null)
         folders = if (fj == null) listOf(
@@ -206,12 +207,8 @@ object Store {
         sp.edit().putString("ov", o.toString()).apply()
     }
 
-    // most recent code, for the banner at the top of the list
-    fun lastCode(): Pair<String, Long>? {
-        val c = sp.getString("lastCode", null) ?: return null
-        return c to sp.getLong("lastCodeAt", 0)
-    }
-    fun setLastCode(code: String) {
-        sp.edit().putString("lastCode", code).putLong("lastCodeAt", System.currentTimeMillis()).apply()
-    }
+    // most recent code, for the banner at the top of the list — kept in memory only, never written to storage
+    @Volatile private var lastCodeMem: Pair<String, Long>? = null
+    fun lastCode(): Pair<String, Long>? = lastCodeMem
+    fun setLastCode(code: String) { lastCodeMem = code to System.currentTimeMillis() }
 }

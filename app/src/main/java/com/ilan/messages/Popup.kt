@@ -261,7 +261,7 @@ private fun PopupCard(d: PopupData) {
                     Text(d.body, fontSize = 13.sp, color = chat.meta, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(12.dp))
                     Box(Modifier.clip(RoundedCornerShape(22.dp)).background(green)
-                        .clickable { Clip.copy(ctx, d.code, null); copiedAgain = true }.padding(horizontal = 26.dp, vertical = 10.dp)) {
+                        .clickable { Clip.copyCode(ctx, d.code, null); copiedAgain = true }.padding(horizontal = 26.dp, vertical = 10.dp)) {
                         Text("📋 העתק שוב", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                     }
                 }

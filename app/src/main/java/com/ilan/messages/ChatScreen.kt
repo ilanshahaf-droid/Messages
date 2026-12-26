@@ -379,7 +379,7 @@ fun ConversationPage(threadId: Long, recipients0: List<String>?, isDefault: Bool
                         Text(if (isPin) "📌  בטל הצמדה" else "📌  הצמד לראש השיחה")
                     }
                     TextButton(onClick = { Clip.copy(ctx, m.body); msgMenu = null }) { Text("העתק את כל הטקסט") }
-                    Otp.find(m.body)?.let { c -> TextButton(onClick = { Clip.copy(ctx, c); msgMenu = null }) { Text("העתק קוד $c") } }
+                    Otp.find(m.body)?.let { c -> TextButton(onClick = { Clip.copyCode(ctx, c); msgMenu = null }) { Text("העתק קוד $c") } }
                     TextButton(onClick = {
                         ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.body), "שיתוף"))
                         msgMenu = null
@@ -470,7 +470,7 @@ fun Bubble(m: Msg, s: Settings, tail: Boolean = true, senderName: String? = null
             if (code != null) {
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primary)
-                    .clickable { Clip.copy(ctx, code) }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    .clickable { Clip.copyCode(ctx, code) }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("📋  העתק $code", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                 }
             }
