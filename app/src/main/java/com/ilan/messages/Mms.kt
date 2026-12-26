@@ -252,10 +252,17 @@ object Mms {
             "<region id=\"Text\" top=\"80%\" left=\"0\" height=\"20%\" width=\"100%\"/></layout></head><body>")
         var total = 0
         atts.forEachIndexed { i, a ->
-            val isImg = a.type.startsWith("image/") && a.type != "image/gif"
-            val data = (try {
+            var isImg = a.type.startsWith("image/") && a.type != "image/gif"
+            var data = (try {
                 if (isImg) compressImage(ctx, a.uri) else ctx.contentResolver.openInputStream(a.uri)?.use { it.readBytes() }
             } catch (_: Exception) { null }) ?: return "לא ניתן לקרוא את הקובץ ${a.name}"
+            // an animated GIF that is too big: make it smaller but keep it moving; if even that fails, send a still picture
+            if (a.type == "image/gif" && total + data.size > MAX_BYTES) {
+                val budget = MAX_BYTES - total - 8 * 1024
+                val small = try { com.ilan.gif.GifShrink.shrink(data, budget) } catch (_: Throwable) { null }
+                if (small != null) data = small
+                else (try { compressImage(ctx, a.uri) } catch (_: Throwable) { null })?.let { data = it; isImg = true }
+            }
             total += data.size
             if (total > MAX_BYTES) return "הקבצים גדולים מדי ל-MMS (עד כ-600KB בהודעה). נסה קובץ קטן יותר."
             val ct = if (isImg) "image/jpeg" else a.type
